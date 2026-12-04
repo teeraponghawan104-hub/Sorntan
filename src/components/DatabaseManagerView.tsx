@@ -22,9 +22,15 @@ import {
   RefreshCw,
   BarChart3,
   UserCheck,
+  ArrowDownWideNarrow,
+  ArrowUpNarrowWide,
+  ChevronDown,
+  ChevronUp,
+  SlidersHorizontal,
 } from "lucide-react";
 import { DEPARTMENT_GROUPS, TeacherRecord } from "../data/teachers";
 import {
+  RecordDateSortOrder,
   buildSemesterCourseCodeShiftMap,
   computeSubstituteStatistics,
   exportSubjectsToCsv,
@@ -34,9 +40,12 @@ import {
   formatSubjectsForBulkText,
   formatThaiDate,
   getAllDiscoveredSubjectCodes,
+  getThaiDateDisplayParts,
+  groupSubstituteRecordsByMonth,
   parseBulkSubjectLines,
   parseTeachersFromCsv,
   resolveSubstitute,
+  sortSubstituteRecordsByDate,
   SubjectCodeInfo,
 } from "../utils/scheduler";
 import {
@@ -107,16 +116,26 @@ export const DatabaseManagerView: React.FC<DatabaseManagerViewProps> = ({
   const teacherCsvFileInputRef = useRef<HTMLInputElement | null>(null);
   const savedRecordsSectionRef = useRef<HTMLElement | null>(null);
 
+  const [settingsExpanded, setSettingsExpanded] = useState<boolean>(false);
+  const [recordsViewMode, setRecordsViewMode] = useState<"list" | "stats">("list");
+  const [recordSortOrder, setRecordSortOrder] = useState<RecordDateSortOrder>("desc");
+  const [recordSearchQuery, setRecordSearchQuery] = useState<string>("");
+  const [recordMonthFilter, setRecordMonthFilter] = useState<string>("all");
+
   useEffect(() => {
     if (!focusTarget) return;
     setSubTab(focusTarget.subTab);
+    if (focusTarget.subTab === "records") {
+      setRecordsViewMode("list");
+      setSettingsExpanded(false);
+    }
     if (focusTarget.subTab === "records" && focusTarget.scrollToRecordsList) {
       const timer = window.setTimeout(() => {
-        savedRecordsSectionRef.current?.scrollIntoView({
+        window.scrollTo({
+          top: 0,
           behavior: "smooth",
-          block: "start",
         });
-      }, 60);
+      }, 40);
       return () => window.clearTimeout(timer);
     }
   }, [focusTarget]);
@@ -251,6 +270,49 @@ export const DatabaseManagerView: React.FC<DatabaseManagerViewProps> = ({
   const substituteStats = useMemo(
     () => computeSubstituteStatistics(savedRecords, teachers),
     [savedRecords, teachers]
+  );
+
+  // ตัวเลือกเดือนที่มีอยู่ในประวัติใบสอนแทน (เรียงจากเดือนล่าสุดก่อน)
+  const availableRecordMonths = useMemo(() => {
+    const groups = groupSubstituteRecordsByMonth(savedRecords, "desc");
+    return groups.map((g) => ({
+      monthKey: g.monthKey,
+      monthLabel: g.monthLabel,
+      count: g.records.length,
+    }));
+  }, [savedRecords]);
+
+  // กรองและเรียงลำดับใบสอนแทนที่บันทึกไว้ตามวันที่ (selectedDate)
+  const filteredAndSortedRecords = useMemo(() => {
+    const q = recordSearchQuery.trim().toLowerCase();
+    const filtered = savedRecords.filter((rec) => {
+      if (recordMonthFilter !== "all") {
+        const parts = getThaiDateDisplayParts(rec.selectedDate);
+        const key = parts ? parts.monthKey : "unknown";
+        if (key !== recordMonthFilter) return false;
+      }
+      if (!q) return true;
+      const dateThai = formatThaiDate(rec.selectedDate).toLowerCase();
+      const teacherText = `${rec.absentTeacherId} ${rec.absentTeacherName}`.toLowerCase();
+      const reasonText = (rec.reason || "").toLowerCase();
+      const subText = Object.values(rec.assignments || {})
+        .map((v) => resolveSubstitute(v, rec.studentTeacherName).n)
+        .join(" ")
+        .toLowerCase();
+      return (
+        teacherText.includes(q) ||
+        dateThai.includes(q) ||
+        rec.selectedDate.includes(q) ||
+        reasonText.includes(q) ||
+        subText.includes(q)
+      );
+    });
+    return sortSubstituteRecordsByDate(filtered, recordSortOrder);
+  }, [savedRecords, recordMonthFilter, recordSearchQuery, recordSortOrder]);
+
+  const groupedSavedRecords = useMemo(
+    () => groupSubstituteRecordsByMonth(filteredAndSortedRecords, recordSortOrder),
+    [filteredAndSortedRecords, recordSortOrder]
   );
 
   const handleExportStatsCsv = () => {
@@ -807,196 +869,224 @@ export const DatabaseManagerView: React.FC<DatabaseManagerViewProps> = ({
 
   return (
     <div className="space-y-5 w-full">
-      {/* แผงตั้งค่าปีการศึกษา ภาคเรียน และผู้ลงนามท้ายใบสอนแทน */}
-      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-6 shadow-xs space-y-5">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5 flex-wrap">
-            <Calendar className="w-5 h-5 text-blue-700 dark:text-blue-400 shrink-0" />
-            <h2 className="text-base sm:text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100">
-              ตั้งค่าภาคเรียน ปีการศึกษา และผู้ลงนามท้ายเอกสาร
-            </h2>
-            <span className="text-xs sm:text-sm font-medium text-blue-700 dark:text-blue-400 tabular-nums">
-              ·{" "}
-              {academicSettings.semester === "ฤดูร้อน"
-                ? "ภาคฤดูร้อน"
-                : `ภาคเรียนที่ ${academicSettings.semester}`}{" "}
-              ปีการศึกษา {academicSettings.academicYear}
+      {/* แผงตั้งค่าภาคเรียน ปีการศึกษา และผู้ลงนาม (พับเก็บได้เพื่อให้หน้าจอสะอาดตา) */}
+      <section className="bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-slate-800/90 rounded-2xl overflow-hidden">
+        <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-[13px] min-w-0">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-slate-900 dark:text-slate-100 tabular-nums whitespace-nowrap">
+              <Calendar className="w-4 h-4 text-blue-700 dark:text-blue-400 shrink-0" />
+              <span>
+                {academicSettings.semester === "ฤดูร้อน"
+                  ? "ภาคฤดูร้อน"
+                  : `ภาคเรียนที่ ${academicSettings.semester}`}{" "}
+                ปีการศึกษา {academicSettings.academicYear}
+              </span>
+            </span>
+            <span className="text-slate-300 dark:text-slate-700 hidden sm:inline" aria-hidden="true">·</span>
+            <span className="text-slate-500 dark:text-slate-400 truncate">
+              ผู้จัดสอนแทน <strong className="font-medium text-slate-700 dark:text-slate-200">{academicSettings.plannerName}</strong>
+            </span>
+            <span className="text-slate-300 dark:text-slate-700 hidden md:inline" aria-hidden="true">·</span>
+            <span className="text-slate-500 dark:text-slate-400 truncate hidden md:inline">
+              ผู้รับรอง <strong className="font-medium text-slate-700 dark:text-slate-200">{academicSettings.approverName}</strong>
             </span>
           </div>
 
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-            {/* เลือกภาคเรียน */}
-            <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800/80 p-1 rounded-lg border border-slate-200/80 dark:border-slate-700/80">
-              {QUICK_SEMESTERS.map((sem) => (
-                <button
-                  key={sem.value}
-                  type="button"
-                  disabled={busy}
-                  onClick={() => {
-                    setSemesterInput(sem.value);
-                    handleSaveAcademicYearAndSemester(yearInput, sem.value);
-                  }}
-                  className={`px-3 py-1.5 rounded-md text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                    semesterInput === sem.value
-                      ? "bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs"
-                      : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
-                  }`}
-                >
-                  {sem.label}
-                </button>
-              ))}
-            </div>
+          <button
+            type="button"
+            id="toggle-academic-settings-btn"
+            aria-expanded={settingsExpanded}
+            onClick={() => setSettingsExpanded((prev) => !prev)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200/90 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
+            <span>ตั้งค่าภาคเรียน / ผู้ลงนาม</span>
+            {settingsExpanded ? (
+              <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+            )}
+          </button>
+        </div>
 
-            {/* ระบุปีการศึกษา พ.ศ. */}
-            <div className="flex items-center gap-2">
-              <label
-                htmlFor="academic-year-input"
-                className="text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-300 whitespace-nowrap"
-              >
-                ปีการศึกษา:
-              </label>
-              <input
-                id="academic-year-input"
-                type="number"
-                min={2500}
-                max={2699}
-                value={yearInput}
-                onChange={(e) => setYearInput(e.target.value)}
-                aria-label="ปีการศึกษา พ.ศ."
-                className="w-24 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono font-semibold text-center text-slate-900 dark:text-slate-100 tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-              />
+        {settingsExpanded && (
+          <div className="px-5 pb-5 pt-4 border-t border-slate-100 dark:border-slate-800/80 space-y-5">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              {/* เลือกภาคเรียน */}
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800/80 p-1 rounded-lg">
+                  {QUICK_SEMESTERS.map((sem) => (
+                    <button
+                      key={sem.value}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        setSemesterInput(sem.value);
+                        handleSaveAcademicYearAndSemester(yearInput, sem.value);
+                      }}
+                      className={`px-3 py-1.5 rounded-md text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                        semesterInput === sem.value
+                          ? "bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs"
+                          : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+                      }`}
+                    >
+                      {sem.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* ระบุปีการศึกษา พ.ศ. */}
+                <div className="flex items-center gap-2">
+                  <label
+                    htmlFor="academic-year-input"
+                    className="text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-300 whitespace-nowrap"
+                  >
+                    ปีการศึกษา:
+                  </label>
+                  <input
+                    id="academic-year-input"
+                    type="number"
+                    min={2500}
+                    max={2699}
+                    value={yearInput}
+                    onChange={(e) => setYearInput(e.target.value)}
+                    aria-label="ปีการศึกษา พ.ศ."
+                    className="w-24 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono font-semibold text-center text-slate-900 dark:text-slate-100 tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                  />
+                </div>
+              </div>
+
               <button
                 type="button"
                 id="save-academic-year-btn"
                 disabled={busy}
                 onClick={() => handleSaveAcademicYearAndSemester()}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs sm:text-sm font-semibold shadow-xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 self-start lg:self-auto"
               >
                 <Save className="w-4 h-4 shrink-0" />
                 <span>บันทึกการตั้งค่า</span>
               </button>
             </div>
-          </div>
-        </div>
 
-        {/* ปุ่มลัดเลือกปีการศึกษา */}
-        <div className="flex flex-wrap items-center gap-1.5 pt-3 border-t border-slate-100 dark:border-slate-800">
-          <span className="text-xs font-medium text-slate-500 dark:text-slate-400 mr-1.5">
-            เลือกปีด่วน:
-          </span>
-          {QUICK_ACADEMIC_YEARS.map((yr) => (
-            <button
-              key={yr}
-              type="button"
-              disabled={busy}
-              onClick={() => {
-                setYearInput(yr);
-                handleSaveAcademicYearAndSemester(yr, semesterInput);
-              }}
-              className={`px-2.5 py-1 rounded-md text-xs font-semibold tabular-nums transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                academicSettings.academicYear === yr
-                  ? "bg-blue-700 text-white"
-                  : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
-              }`}
-            >
-              พ.ศ. {yr}
-            </button>
-          ))}
-        </div>
-
-        {/* ตั้งค่ารายชื่อผู้ลงนามท้ายใบแบบบันทึกการจัดสอนแทน */}
-        <div className="pt-4 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 md:grid-cols-2 gap-6">
-          <div className="space-y-3">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-blue-700 dark:text-blue-400">
-              <UserCheck className="w-3.5 h-3.5 shrink-0" />
-              <span>ผู้ลงนามฝั่งซ้าย (ผู้จัดสอนแทน)</span>
+            {/* ปุ่มลัดเลือกปีการศึกษา */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-medium text-slate-500 dark:text-slate-400 mr-1">
+                เลือกปีด่วน:
+              </span>
+              {QUICK_ACADEMIC_YEARS.map((yr) => (
+                <button
+                  key={yr}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setYearInput(yr);
+                    handleSaveAcademicYearAndSemester(yr, semesterInput);
+                  }}
+                  className={`px-2.5 py-1 rounded-md text-xs font-semibold tabular-nums transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    academicSettings.academicYear === yr
+                      ? "bg-blue-700 text-white"
+                      : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+                  }`}
+                >
+                  พ.ศ. {yr}
+                </button>
+              ))}
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label
-                  htmlFor="sig-planner-name"
-                  className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1"
-                >
-                  ชื่อ-สกุล (ไม่ต้องใส่วงเล็บ)
-                </label>
-                <input
-                  id="sig-planner-name"
-                  type="text"
-                  value={plannerNameInput}
-                  onChange={(e) => setPlannerNameInput(e.target.value)}
-                  placeholder="เช่น นายธีระพงษ์ หาวัน"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-950 text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 focus:bg-white dark:focus:bg-slate-950"
-                />
+
+            {/* ตั้งค่ารายชื่อผู้ลงนามท้ายใบแบบบันทึกการจัดสอนแทน */}
+            <div className="pt-4 border-t border-slate-100 dark:border-slate-800/80 grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div className="space-y-3">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  <UserCheck className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400 shrink-0" />
+                  <span>ผู้ลงนามฝั่งซ้าย (ผู้จัดสอนแทน)</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="sig-planner-name"
+                      className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1"
+                    >
+                      ชื่อ-สกุล (ไม่ต้องใส่วงเล็บ)
+                    </label>
+                    <input
+                      id="sig-planner-name"
+                      type="text"
+                      value={plannerNameInput}
+                      onChange={(e) => setPlannerNameInput(e.target.value)}
+                      placeholder="เช่น นายธีระพงษ์ หาวัน"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-950 text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 focus:bg-white dark:focus:bg-slate-950"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="sig-planner-pos"
+                      className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1"
+                    >
+                      ตำแหน่ง / งาน
+                    </label>
+                    <input
+                      id="sig-planner-pos"
+                      type="text"
+                      value={plannerPositionInput}
+                      onChange={(e) => setPlannerPositionInput(e.target.value)}
+                      placeholder="เช่น งานการจัดการเรียนการสอน"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-950 text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 focus:bg-white dark:focus:bg-slate-950"
+                    />
+                  </div>
+                </div>
               </div>
-              <div>
-                <label
-                  htmlFor="sig-planner-pos"
-                  className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1"
-                >
-                  ตำแหน่ง / งาน
-                </label>
-                <input
-                  id="sig-planner-pos"
-                  type="text"
-                  value={plannerPositionInput}
-                  onChange={(e) => setPlannerPositionInput(e.target.value)}
-                  placeholder="เช่น งานการจัดการเรียนการสอน"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-950 text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 focus:bg-white dark:focus:bg-slate-950"
-                />
+
+              <div className="space-y-3 md:border-l md:border-slate-100 md:dark:border-slate-800/80 md:pl-6">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  <UserCheck className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400 shrink-0" />
+                  <span>ผู้ลงนามฝั่งขวา (หัวหน้ากลุ่มบริหารวิชาการ)</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="sig-approver-name"
+                      className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1"
+                    >
+                      ชื่อ-สกุล (ไม่ต้องใส่วงเล็บ)
+                    </label>
+                    <input
+                      id="sig-approver-name"
+                      type="text"
+                      value={approverNameInput}
+                      onChange={(e) => setApproverNameInput(e.target.value)}
+                      placeholder="เช่น นายสุทธิศักดิ์ เกตษา"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-950 text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 focus:bg-white dark:focus:bg-slate-950"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="sig-approver-pos"
+                      className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1"
+                    >
+                      ตำแหน่ง / โรงเรียน
+                    </label>
+                    <input
+                      id="sig-approver-pos"
+                      type="text"
+                      value={approverPositionInput}
+                      onChange={(e) => setApproverPositionInput(e.target.value)}
+                      placeholder="เช่น ผู้ช่วยผู้อำนวยการโรงเรียนวรคุณอุปถัมภ์"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-950 text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 focus:bg-white dark:focus:bg-slate-950"
+                    />
+                  </div>
+                </div>
               </div>
             </div>
           </div>
-
-          <div className="space-y-3 md:border-l md:border-slate-100 md:dark:border-slate-800 md:pl-6">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-blue-700 dark:text-blue-400">
-              <UserCheck className="w-3.5 h-3.5 shrink-0" />
-              <span>ผู้ลงนามฝั่งขวา (หัวหน้ากลุ่มบริหารวิชาการ)</span>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label
-                  htmlFor="sig-approver-name"
-                  className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1"
-                >
-                  ชื่อ-สกุล (ไม่ต้องใส่วงเล็บ)
-                </label>
-                <input
-                  id="sig-approver-name"
-                  type="text"
-                  value={approverNameInput}
-                  onChange={(e) => setApproverNameInput(e.target.value)}
-                  placeholder="เช่น นายสุทธิศักดิ์ เกตษา"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-950 text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 focus:bg-white dark:focus:bg-slate-950"
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="sig-approver-pos"
-                  className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1"
-                >
-                  ตำแหน่ง / โรงเรียน
-                </label>
-                <input
-                  id="sig-approver-pos"
-                  type="text"
-                  value={approverPositionInput}
-                  onChange={(e) => setApproverPositionInput(e.target.value)}
-                  placeholder="เช่น ผู้ช่วยผู้อำนวยการโรงเรียนวรคุณอุปถัมภ์"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-950 text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 focus:bg-white dark:focus:bg-slate-950"
-                />
-              </div>
-            </div>
-          </div>
-        </div>
+        )}
       </section>
 
-      {/* แผงควบคุมฐานข้อมูลและสถานะ Cloud Firestore */}
-      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-6 shadow-xs">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      {/* ส่วนหัวฐานข้อมูลและแถบหมวดหมู่ */}
+      <section className="bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-slate-800/90 rounded-2xl px-5 sm:px-6 pt-5 pb-0">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4">
           <div className="space-y-1">
             <div className="flex items-center gap-2.5 flex-wrap">
-              <Database className="w-5 h-5 text-blue-700 dark:text-blue-400 shrink-0" />
-              <h2 className="text-lg sm:text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+              <h2 className="text-lg sm:text-xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
                 ฐานข้อมูลกลาง
               </h2>
               <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 dark:text-emerald-400">
@@ -1004,11 +1094,11 @@ export const DatabaseManagerView: React.FC<DatabaseManagerViewProps> = ({
                 <span>ซิงก์อัตโนมัติ</span>
               </span>
             </div>
-            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 tabular-nums">
-              ครู <strong className="font-semibold text-slate-900 dark:text-slate-100">{regularCount}</strong> · นศ.ฝึกสอน{" "}
-              <strong className="font-semibold text-slate-900 dark:text-slate-100">{studentCount}</strong> · รหัสวิชา{" "}
-              <strong className="font-semibold text-slate-900 dark:text-slate-100">{discoveredSubjects.length}</strong> · ประวัติ{" "}
-              <strong className="font-semibold text-slate-900 dark:text-slate-100">{savedRecords.length}</strong> รายการ
+            <p className="text-xs sm:text-[13px] text-slate-500 dark:text-slate-400 tabular-nums">
+              ครูประจำการ <strong className="font-semibold text-slate-800 dark:text-slate-200">{regularCount}</strong> · นศ.ฝึกสอน{" "}
+              <strong className="font-semibold text-slate-800 dark:text-slate-200">{studentCount}</strong> · รหัสวิชา{" "}
+              <strong className="font-semibold text-slate-800 dark:text-slate-200">{discoveredSubjects.length}</strong> · ใบสอนแทนที่บันทึก{" "}
+              <strong className="font-semibold text-slate-800 dark:text-slate-200">{savedRecords.length}</strong> รายการ
             </p>
           </div>
 
@@ -1018,19 +1108,19 @@ export const DatabaseManagerView: React.FC<DatabaseManagerViewProps> = ({
                 <button
                   type="button"
                   onClick={onOpenAddTeacher}
-                  className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs sm:text-sm font-semibold shadow-xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Plus className="w-4 h-4 shrink-0" />
-                  <span>เพิ่มครู / นศ.ฝึกสอนใหม่</span>
+                  <span>เพิ่มครู / นศ.ฝึกสอน</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={handleExportTeachersCsv}
-                  className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 >
-                  <Download className="w-4 h-4 shrink-0 text-blue-700 dark:text-blue-400" />
-                  <span>ส่งออกตารางสอน Excel (.csv)</span>
+                  <Download className="w-4 h-4 shrink-0 text-slate-500 dark:text-slate-400" />
+                  <span>ส่งออก Excel</span>
                 </button>
 
                 {onBulkSaveTeachers && (
@@ -1038,10 +1128,10 @@ export const DatabaseManagerView: React.FC<DatabaseManagerViewProps> = ({
                     <button
                       type="button"
                       onClick={() => teacherCsvFileInputRef.current?.click()}
-                      className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                      className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
                     >
-                      <Upload className="w-4 h-4 shrink-0 text-emerald-700 dark:text-emerald-400" />
-                      <span>นำเข้าตารางสอน Excel (.csv)</span>
+                      <Upload className="w-4 h-4 shrink-0 text-slate-500 dark:text-slate-400" />
+                      <span>นำเข้า Excel</span>
                     </button>
                     <input
                       ref={teacherCsvFileInputRef}
@@ -1060,28 +1150,28 @@ export const DatabaseManagerView: React.FC<DatabaseManagerViewProps> = ({
                 <button
                   type="button"
                   onClick={handleOpenBulkModal}
-                  className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-semibold shadow-xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <ClipboardPaste className="w-4 h-4 shrink-0" />
-                  <span>วางจาก Excel / แก้ไขเป็นชุด</span>
+                  <span>วางจาก Excel / แก้เป็นชุด</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={handleExportSubjectsCsv}
-                  className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 >
-                  <Download className="w-4 h-4 shrink-0 text-blue-700 dark:text-blue-400" />
-                  <span>ส่งออก Excel (.csv)</span>
+                  <Download className="w-4 h-4 shrink-0 text-slate-500 dark:text-slate-400" />
+                  <span>ส่งออก CSV</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => csvFileInputRef.current?.click()}
-                  className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 >
-                  <Upload className="w-4 h-4 shrink-0 text-emerald-700 dark:text-emerald-400" />
-                  <span>นำเข้า Excel (.csv)</span>
+                  <Upload className="w-4 h-4 shrink-0 text-slate-500 dark:text-slate-400" />
+                  <span>นำเข้า CSV</span>
                 </button>
                 <input
                   ref={csvFileInputRef}
@@ -1098,16 +1188,16 @@ export const DatabaseManagerView: React.FC<DatabaseManagerViewProps> = ({
                 <button
                   type="button"
                   onClick={handleExportStatsCsv}
-                  className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 >
-                  <Download className="w-4 h-4 shrink-0 text-blue-700 dark:text-blue-400" />
-                  <span>ส่งออกสถิติ Excel (.csv)</span>
+                  <Download className="w-4 h-4 shrink-0 text-slate-500 dark:text-slate-400" />
+                  <span>ส่งออกสถิติ Excel</span>
                 </button>
                 {savedRecords.length > 0 && (
                   <button
                     type="button"
                     onClick={() => setConfirmClearAllRecords(true)}
-                    className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-red-200 dark:border-red-900/70 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-red-600 dark:hover:text-red-400 hover:border-red-200 dark:hover:border-red-900/70 hover:bg-red-50/70 dark:hover:bg-red-950/30 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
                   >
                     <Trash2 className="w-4 h-4 shrink-0" />
                     <span>ล้างประวัติทั้งหมด</span>
@@ -1121,10 +1211,10 @@ export const DatabaseManagerView: React.FC<DatabaseManagerViewProps> = ({
         {statusBanner && (
           <div
             role="status"
-            className={`mt-4 px-4 py-2.5 rounded-lg flex items-center justify-between gap-2 text-sm font-medium border ${
+            className={`mb-4 px-4 py-2.5 rounded-xl flex items-center justify-between gap-2 text-xs sm:text-sm font-medium border ${
               statusBanner.type === "ok"
-                ? "bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900 text-emerald-700 dark:text-emerald-300"
-                : "bg-red-50/70 dark:bg-red-950/30 border-red-200 dark:border-red-900 text-red-700 dark:text-red-300"
+                ? "bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200/80 dark:border-emerald-900 text-emerald-800 dark:text-emerald-300"
+                : "bg-red-50/70 dark:bg-red-950/30 border-red-200/80 dark:border-red-900 text-red-700 dark:text-red-300"
             }`}
           >
             <div className="flex items-center gap-2">
@@ -1141,47 +1231,65 @@ export const DatabaseManagerView: React.FC<DatabaseManagerViewProps> = ({
           </div>
         )}
 
-        {/* แถบสลับหมวดหมู่ในฐานข้อมูล */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 mt-5 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg border border-slate-200/80 dark:border-slate-700/80">
+        {/* แถบสลับหมวดหมู่แบบ Underline สะอาดตา */}
+        <div className="flex items-center gap-1 sm:gap-2 border-t border-slate-100 dark:border-slate-800/80 overflow-x-auto no-scrollbar">
           <button
             type="button"
             onClick={() => setSubTab("teachers")}
-            className={`flex items-center justify-center gap-1.5 px-4 py-2 rounded-md text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+            className={`relative flex items-center gap-2 px-3 sm:px-4 py-3 text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
               subTab === "teachers"
-                ? "bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs"
-                : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+                ? "text-blue-700 dark:text-blue-400"
+                : "text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
             }`}
           >
             <Database className="w-4 h-4 shrink-0" />
             <span className="tabular-nums">รายชื่อครู & ตารางสอน ({teachers.length})</span>
+            {subTab === "teachers" && (
+              <span
+                aria-hidden="true"
+                className="absolute bottom-0 left-2 right-2 h-[2px] rounded-full bg-blue-700 dark:bg-blue-400"
+              />
+            )}
           </button>
 
           <button
             type="button"
             onClick={() => setSubTab("subjects")}
-            className={`flex items-center justify-center gap-1.5 px-4 py-2 rounded-md text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+            className={`relative flex items-center gap-2 px-3 sm:px-4 py-3 text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
               subTab === "subjects"
-                ? "bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs"
-                : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+                ? "text-blue-700 dark:text-blue-400"
+                : "text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
             }`}
           >
             <BookOpen className="w-4 h-4 shrink-0" />
             <span className="tabular-nums">
               รหัสวิชา & ชื่อวิชา ({discoveredSubjects.length})
             </span>
+            {subTab === "subjects" && (
+              <span
+                aria-hidden="true"
+                className="absolute bottom-0 left-2 right-2 h-[2px] rounded-full bg-blue-700 dark:bg-blue-400"
+              />
+            )}
           </button>
 
           <button
             type="button"
             onClick={() => setSubTab("records")}
-            className={`flex items-center justify-center gap-1.5 px-4 py-2 rounded-md text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+            className={`relative flex items-center gap-2 px-3 sm:px-4 py-3 text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
               subTab === "records"
-                ? "bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs"
-                : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+                ? "text-blue-700 dark:text-blue-400"
+                : "text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
             }`}
           >
-            <BarChart3 className="w-4 h-4 shrink-0" />
-            <span className="tabular-nums">ประวัติ & สถิติสอนแทน ({savedRecords.length})</span>
+            <FileText className="w-4 h-4 shrink-0" />
+            <span className="tabular-nums">ประวัติใบสอนแทน & สถิติ ({savedRecords.length})</span>
+            {subTab === "records" && (
+              <span
+                aria-hidden="true"
+                className="absolute bottom-0 left-2 right-2 h-[2px] rounded-full bg-blue-700 dark:bg-blue-400"
+              />
+            )}
           </button>
         </div>
       </section>
@@ -1752,179 +1860,374 @@ export const DatabaseManagerView: React.FC<DatabaseManagerViewProps> = ({
         </section>
       )}
 
-      {/* หมวดที่ 3: ประวัติใบสอนแทนที่บันทึกไว้ + สรุปสถิติภาระงานการสอนแทน */}
+      {/* หมวดที่ 3: รายการใบสอนแทนที่บันทึกไว้ (เรียงตามวันที่) + สรุปสถิติภาระงาน */}
       {subTab === "records" && (
-        <div className="space-y-5">
-          {/* ตารางสรุปสถิติภาระงานการสอนแทนและการลาสะสม */}
-          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-6 shadow-xs space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5 flex-wrap">
-                <BarChart3 className="w-5 h-5 text-blue-700 dark:text-blue-400 shrink-0" />
-                <h3 className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-100">
-                  สรุปสถิติภาระงานการสอนแทนและการลาสะสม
-                </h3>
-                <span className="text-xs sm:text-sm font-medium text-blue-700 dark:text-blue-400 tabular-nums">
-                  · รวมสอนแทนสะสม {substituteStats.totalSubstitutedPeriods} คาบ
-                </span>
-              </div>
+        <section
+          id="saved-records-list-section"
+          ref={savedRecordsSectionRef}
+          className="bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-slate-800/90 rounded-2xl overflow-hidden scroll-mt-24"
+        >
+          {/* แถบหัวข้อ + สลับมุมมอง รายการใบสอนแทน / สรุปสถิติภาระงาน */}
+          <div className="px-5 sm:px-6 py-4 border-b border-slate-100 dark:border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="inline-flex items-center gap-1 bg-slate-100/90 dark:bg-slate-800/80 p-1 rounded-xl self-start">
               <button
                 type="button"
-                onClick={handleExportStatsCsv}
-                className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold cursor-pointer self-start sm:self-auto whitespace-nowrap shrink-0 transition-colors"
+                id="records-mode-list-btn"
+                onClick={() => setRecordsViewMode("list")}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  recordsViewMode === "list"
+                    ? "bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs"
+                    : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+                }`}
               >
-                <Download className="w-3.5 h-3.5 shrink-0" />
-                <span>ดาวน์โหลดตารางสถิติ Excel (.csv)</span>
+                <FileText className="w-3.5 h-3.5 shrink-0" />
+                <span className="tabular-nums">
+                  รายการใบสอนแทนที่บันทึกไว้ ({savedRecords.length})
+                </span>
+              </button>
+              <button
+                type="button"
+                id="records-mode-stats-btn"
+                onClick={() => setRecordsViewMode("stats")}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  recordsViewMode === "stats"
+                    ? "bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs"
+                    : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+                }`}
+              >
+                <BarChart3 className="w-3.5 h-3.5 shrink-0" />
+                <span className="tabular-nums">
+                  สรุปสถิติภาระงาน ({substituteStats.totalSubstitutedPeriods} คาบ)
+                </span>
               </button>
             </div>
 
-            <div className="overflow-x-auto max-h-80 rounded-lg border border-slate-200 dark:border-slate-800">
-              <table className="w-full text-left text-xs sm:text-sm">
-                <thead className="bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-200 font-semibold border-b border-slate-200 dark:border-slate-800 sticky top-0">
-                  <tr>
-                    <th className="p-2.5 w-20">รหัส</th>
-                    <th className="p-2.5">ชื่อ-สกุล</th>
-                    <th className="p-2.5">กลุ่มสาระ/งาน</th>
-                    <th className="p-2.5 text-right">ช่วยสอนแทนสะสม</th>
-                    <th className="p-2.5 text-right">ลา/ไปราชการ</th>
-                    <th className="p-2.5 text-right">คาบที่ลา</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {substituteStats.sortedList.map((st) => (
-                    <tr
-                      key={st.teacherId}
-                      className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
-                    >
-                      <td className="p-2.5 font-mono font-semibold text-blue-700 dark:text-blue-400 tabular-nums">
-                        {st.teacherId}
-                      </td>
-                      <td className="p-2.5 font-medium text-slate-900 dark:text-slate-100">
-                        <span>{st.teacherName}</span>
-                        {st.isStudentTeacher && (
-                          <span className="ml-1.5 text-xs font-medium text-amber-700 dark:text-amber-400">
-                            · นศ.ฝึกสอน
-                          </span>
-                        )}
-                      </td>
-                      <td className="p-2.5 text-xs text-slate-500 dark:text-slate-400">
-                        {st.group}
-                      </td>
-                      <td className="p-2.5 text-right font-semibold tabular-nums">
-                        {st.substitutedPeriods > 0 ? (
-                          <span className="text-emerald-700 dark:text-emerald-400">
-                            {st.substitutedPeriods} คาบ
-                          </span>
-                        ) : (
-                          <span className="text-slate-400">0</span>
-                        )}
-                      </td>
-                      <td className="p-2.5 text-right text-slate-900 dark:text-slate-100 tabular-nums">
-                        {st.absentDays > 0 ? `${st.absentDays} ครั้ง` : "-"}
-                      </td>
-                      <td className="p-2.5 text-right text-slate-500 dark:text-slate-400 tabular-nums">
-                        {st.absentPeriods > 0 ? `${st.absentPeriods} คาบ` : "-"}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
-
-          {/* รายการประวัติใบสอนแทนที่บันทึกไว้ */}
-          <section
-            id="saved-records-list-section"
-            ref={savedRecordsSectionRef}
-            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-6 shadow-xs space-y-4 scroll-mt-24"
-          >
-            <h3 className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-100 tabular-nums">
-              รายการใบสอนแทนที่บันทึกไว้ ({savedRecords.length})
-            </h3>
-            {savedRecords.length === 0 ? (
-              <div className="text-center py-10 text-slate-500 dark:text-slate-400">
-                <FileText className="w-8 h-8 mx-auto mb-2 opacity-50" />
-                <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  ยังไม่มีประวัติใบสอนแทนที่บันทึกไว้
-                </p>
-              </div>
-            ) : (
-              <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                {savedRecords.map((rec) => {
-                  const assignedList = Object.entries(rec.assignments)
-                    .filter(([k]) => k.includes("_") || !rec.absentTeacherIds || rec.absentTeacherIds.length <= 1)
-                    .map(([pStr, val]) => {
-                      const pNum = pStr.includes("_")
-                        ? Number(pStr.split("_")[1]) + 1
-                        : Number(pStr) + 1;
-                      const sub = resolveSubstitute(val, rec.studentTeacherName);
-                      return `คาบ ${pNum}: ${sub.n}`;
-                    });
-
-                  return (
-                    <div
-                      key={rec.recordId}
-                      className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                    >
-                      <div className="space-y-1 min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-semibold text-sm sm:text-base text-slate-900 dark:text-slate-100">
-                            {/^\d{3}\s/.test(rec.absentTeacherName)
-                              ? rec.absentTeacherName
-                              : `${rec.absentTeacherId} ${rec.absentTeacherName}`}
-                          </span>
-                          <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
-                          <span className="text-xs font-semibold text-blue-700 dark:text-blue-400 tabular-nums">
-                            {formatThaiDate(rec.selectedDate)}
-                          </span>
-                          <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
-                          <span className="text-xs text-slate-600 dark:text-slate-300">
-                            {rec.reason}
-                          </span>
-                        </div>
-                        {assignedList.length > 0 && (
-                          <div className="text-xs text-slate-500 dark:text-slate-400">
-                            ผู้สอนแทน: {assignedList.join(" · ")}
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="flex items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => onLoadSubstituteRecord(rec)}
-                          className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-colors"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" />
-                          <span>เปิดดู / แก้ไข</span>
-                        </button>
-
-                        {confirmDeleteRecordId === rec.recordId ? (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => handleConfirmDeleteRecord(rec.recordId)}
-                            className="px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
-                          >
-                            ยืนยันลบ
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteRecordId(rec.recordId)}
-                            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 dark:border-red-900/70 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-colors"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>ลบ</span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
+            {recordsViewMode === "list" && savedRecords.length > 0 && (
+              <div className="inline-flex items-center gap-1 bg-slate-100/90 dark:bg-slate-800/80 p-1 rounded-xl self-start sm:self-auto">
+                <button
+                  type="button"
+                  id="sort-records-desc-btn"
+                  aria-pressed={recordSortOrder === "desc"}
+                  onClick={() => setRecordSortOrder("desc")}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    recordSortOrder === "desc"
+                      ? "bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs"
+                      : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+                  }`}
+                >
+                  <ArrowDownWideNarrow className="w-3.5 h-3.5 shrink-0" />
+                  <span>วันที่ล่าสุดก่อน</span>
+                </button>
+                <button
+                  type="button"
+                  id="sort-records-asc-btn"
+                  aria-pressed={recordSortOrder === "asc"}
+                  onClick={() => setRecordSortOrder("asc")}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    recordSortOrder === "asc"
+                      ? "bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs"
+                      : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+                  }`}
+                >
+                  <ArrowUpNarrowWide className="w-3.5 h-3.5 shrink-0" />
+                  <span>วันที่เก่าสุดก่อน</span>
+                </button>
               </div>
             )}
-          </section>
-        </div>
+          </div>
+
+          {recordsViewMode === "list" ? (
+            <div>
+              {/* แถบค้นหาและกรองตามเดือน */}
+              {savedRecords.length > 0 && (
+                <div className="px-5 sm:px-6 py-3.5 border-b border-slate-100 dark:border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50/40 dark:bg-slate-950/30">
+                  <div className="relative flex-1 max-w-md">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      id="saved-records-search-input"
+                      type="text"
+                      value={recordSearchQuery}
+                      onChange={(e) => setRecordSearchQuery(e.target.value)}
+                      placeholder="ค้นหาชื่อครูที่ลา, ผู้สอนแทน, วันที่, เหตุผล..."
+                      aria-label="ค้นหารายการใบสอนแทนที่บันทึกไว้"
+                      className="w-full pl-9 pr-8 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs sm:text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                    />
+                    {recordSearchQuery && (
+                      <button
+                        type="button"
+                        aria-label="ล้างคำค้นหา"
+                        onClick={() => setRecordSearchQuery("")}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2.5 shrink-0">
+                    <select
+                      id="saved-records-month-filter"
+                      aria-label="กรองรายการใบสอนแทนตามเดือน"
+                      value={recordMonthFilter}
+                      onChange={(e) => setRecordMonthFilter(e.target.value)}
+                      className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 cursor-pointer"
+                    >
+                      <option value="all">ทุกเดือน ({savedRecords.length} รายการ)</option>
+                      {availableRecordMonths.map((m) => (
+                        <option key={m.monthKey} value={m.monthKey}>
+                          {m.monthLabel} ({m.count})
+                        </option>
+                      ))}
+                    </select>
+
+                    {(recordSearchQuery || recordMonthFilter !== "all") && (
+                      <span className="text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
+                        พบ {filteredAndSortedRecords.length} รายการ
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {savedRecords.length === 0 ? (
+                <div className="text-center py-16 px-6 text-slate-500 dark:text-slate-400">
+                  <FileText className="w-9 h-9 mx-auto mb-3 opacity-40" />
+                  <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+                    ยังไม่มีประวัติใบสอนแทนที่บันทึกไว้
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                    เมื่อจัดครูสอนแทนในหน้าหลักและบันทึก รายการจะถูกจัดเรียงตามวันที่ให้อัตโนมัติที่นี่
+                  </p>
+                </div>
+              ) : groupedSavedRecords.length === 0 ? (
+                <div className="text-center py-14 px-6 text-slate-500 dark:text-slate-400 space-y-2">
+                  <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+                    ไม่พบรายการใบสอนแทนที่ตรงกับเงื่อนไขค้นหา
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRecordSearchQuery("");
+                      setRecordMonthFilter("all");
+                    }}
+                    className="text-xs font-semibold text-blue-700 dark:text-blue-400 hover:underline cursor-pointer"
+                  >
+                    ล้างตัวกรองทั้งหมด
+                  </button>
+                </div>
+              ) : (
+                <div data-testid="saved-records-timeline">
+                  {groupedSavedRecords.map((group) => (
+                    <div key={group.monthKey}>
+                      {/* หัวข้อกลุ่มเดือน */}
+                      <div className="px-5 sm:px-6 py-2 bg-slate-50/90 dark:bg-slate-900/70 border-y border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-xs font-semibold text-slate-600 dark:text-slate-300">
+                        <span>{group.monthLabel}</span>
+                        <span className="text-slate-400 dark:text-slate-500 tabular-nums">
+                          {group.records.length} รายการ
+                        </span>
+                      </div>
+
+                      {/* แถวรายการใบสอนแทนเรียงตามวันที่แบบ Date-First */}
+                      <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                        {group.records.map((rec) => {
+                          const dateParts = getThaiDateDisplayParts(rec.selectedDate);
+                          const assignedList = Object.entries(rec.assignments)
+                            .filter(
+                              ([k, v]) =>
+                                v !== "skip" &&
+                                (k.includes("_") ||
+                                  !rec.absentTeacherIds ||
+                                  rec.absentTeacherIds.length <= 1)
+                            )
+                            .map(([pStr, val]) => {
+                              const pNum = pStr.includes("_")
+                                ? Number(pStr.split("_")[1]) + 1
+                                : Number(pStr) + 1;
+                              const sub = resolveSubstitute(val, rec.studentTeacherName);
+                              return { pNum, label: `คาบ ${pNum}: ${sub.n}` };
+                            })
+                            .sort((a, b) => a.pNum - b.pNum);
+
+                          const teacherDisplay = /^\d{3}\s/.test(rec.absentTeacherName)
+                            ? rec.absentTeacherName
+                            : `${rec.absentTeacherId} ${rec.absentTeacherName}`;
+
+                          return (
+                            <div
+                              key={rec.recordId}
+                              data-record-date={rec.selectedDate}
+                              className="px-5 sm:px-6 py-4 hover:bg-slate-50/60 dark:hover:bg-slate-800/30 transition-colors flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-6"
+                            >
+                              {/* คอลัมน์วันที่ (Date-First Anchor) */}
+                              <div className="sm:w-36 shrink-0 flex sm:flex-col items-baseline sm:items-start gap-2 sm:gap-0.5">
+                                <span className="text-sm sm:text-[15px] font-bold text-slate-900 dark:text-slate-50 tabular-nums">
+                                  {dateParts
+                                    ? `${dateParts.dayNum} ${dateParts.shortMonth} ${dateParts.shortBuddhistYear}`
+                                    : formatThaiDate(rec.selectedDate)}
+                                </span>
+                                {dateParts && (
+                                  <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                                    {dateParts.weekdayFull}
+                                  </span>
+                                )}
+                              </div>
+
+                              {/* คอลัมน์รายละเอียดครูที่ลาและผู้สอนแทน */}
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="font-semibold text-sm sm:text-[15px] text-slate-900 dark:text-slate-100">
+                                    {teacherDisplay}
+                                  </span>
+                                </div>
+
+                                <div className="flex items-center gap-2 flex-wrap text-xs text-slate-500 dark:text-slate-400">
+                                  <span className="font-medium text-slate-700 dark:text-slate-300">
+                                    {rec.reason}
+                                  </span>
+                                  <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">
+                                    ·
+                                  </span>
+                                  <span className="tabular-nums">
+                                    จัดสอนแทน {assignedList.length} คาบ
+                                  </span>
+                                </div>
+
+                                {assignedList.length > 0 && (
+                                  <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed line-clamp-2">
+                                    {assignedList.map((a) => a.label).join(" · ")}
+                                  </p>
+                                )}
+                              </div>
+
+                              {/* คอลัมน์ปุ่มจัดการ */}
+                              <div className="flex items-center gap-2 shrink-0 sm:ml-auto">
+                                <button
+                                  type="button"
+                                  onClick={() => onLoadSubstituteRecord(rec)}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-50/90 hover:bg-blue-700 text-blue-700 hover:text-white border border-blue-200/80 hover:border-blue-700 dark:bg-blue-950/40 dark:hover:bg-blue-600 dark:text-blue-300 dark:hover:text-white dark:border-blue-800/60 dark:hover:border-blue-600 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                  <span>เปิดดู / แก้ไข</span>
+                                </button>
+
+                                {confirmDeleteRecordId === rec.recordId ? (
+                                  <div className="inline-flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => handleConfirmDeleteRecord(rec.recordId)}
+                                      className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
+                                    >
+                                      ยืนยันลบ
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteRecordId(null)}
+                                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+                                    >
+                                      ยกเลิก
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    aria-label={`ลบใบสอนแทน ${teacherDisplay} วันที่ ${formatThaiDate(rec.selectedDate)}`}
+                                    onClick={() => setConfirmDeleteRecordId(rec.recordId)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:border-red-200 dark:hover:border-red-900/70 hover:bg-red-50/70 dark:hover:bg-red-950/30 text-xs font-medium cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <span>ลบ</span>
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : (
+            /* มุมมองสรุปสถิติภาระงานการสอนแทนและการลาสะสม */
+            <div className="p-5 sm:p-6 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 tabular-nums">
+                  สรุปยอดช่วยสอนแทนและการลาสะสมจากใบสอนแทนทั้งหมด{" "}
+                  <strong className="font-semibold text-slate-900 dark:text-slate-100">
+                    {savedRecords.length}
+                  </strong>{" "}
+                  รายการ · รวม{" "}
+                  <strong className="font-semibold text-blue-700 dark:text-blue-400">
+                    {substituteStats.totalSubstitutedPeriods} คาบ
+                  </strong>
+                </p>
+                <button
+                  type="button"
+                  onClick={handleExportStatsCsv}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold cursor-pointer self-start sm:self-auto whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <Download className="w-3.5 h-3.5 shrink-0" />
+                  <span>ดาวน์โหลดตารางสถิติ Excel (.csv)</span>
+                </button>
+              </div>
+
+              <div className="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-slate-800">
+                <table className="w-full text-left text-xs sm:text-sm">
+                  <thead className="bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 font-semibold border-b border-slate-200/80 dark:border-slate-800">
+                    <tr>
+                      <th className="p-3 w-20">รหัส</th>
+                      <th className="p-3">ชื่อ-สกุล</th>
+                      <th className="p-3">กลุ่มสาระ/งาน</th>
+                      <th className="p-3 text-right">ช่วยสอนแทนสะสม</th>
+                      <th className="p-3 text-right">ลา/ไปราชการ</th>
+                      <th className="p-3 text-right">คาบที่ลา</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                    {substituteStats.sortedList.map((st) => (
+                      <tr
+                        key={st.teacherId}
+                        className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
+                      >
+                        <td className="p-3 font-mono font-semibold text-blue-700 dark:text-blue-400 tabular-nums">
+                          {st.teacherId}
+                        </td>
+                        <td className="p-3 font-medium text-slate-900 dark:text-slate-100">
+                          <span>{st.teacherName}</span>
+                          {st.isStudentTeacher && (
+                            <span className="ml-1.5 text-xs font-medium text-amber-700 dark:text-amber-400">
+                              · นศ.ฝึกสอน
+                            </span>
+                          )}
+                        </td>
+                        <td className="p-3 text-xs text-slate-500 dark:text-slate-400">
+                          {st.group}
+                        </td>
+                        <td className="p-3 text-right font-semibold tabular-nums">
+                          {st.substitutedPeriods > 0 ? (
+                            <span className="text-emerald-700 dark:text-emerald-400">
+                              {st.substitutedPeriods} คาบ
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">0</span>
+                          )}
+                        </td>
+                        <td className="p-3 text-right text-slate-900 dark:text-slate-100 tabular-nums">
+                          {st.absentDays > 0 ? `${st.absentDays} ครั้ง` : "-"}
+                        </td>
+                        <td className="p-3 text-right text-slate-500 dark:text-slate-400 tabular-nums">
+                          {st.absentPeriods > 0 ? `${st.absentPeriods} คาบ` : "-"}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </section>
       )}
 
       {/* Modal แก้ไขชื่อวิชาตามรหัสวิชา */}

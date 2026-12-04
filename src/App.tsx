@@ -25,6 +25,7 @@ import {
   reconcileCombinedSubstitutes,
   renameCourseCodesInTeachers,
   setRuntimeCumulativeSubCounts,
+  sortSubstituteRecordsByDate,
   syncCoursesSummaryWithSubjectMappings,
 } from "./utils/scheduler";
 import { OperationType, db, handleFirestoreError } from "./firebase";
@@ -393,11 +394,12 @@ export default function App() {
           });
         });
 
-        const nextSig = JSON.stringify(cloudRecords);
+        const sortedCloudRecords = sortSubstituteRecordsByDate(cloudRecords, "desc");
+        const nextSig = JSON.stringify(sortedCloudRecords);
         if (nextSig !== lastRecordsSig) {
           lastRecordsSig = nextSig;
-          saveLocalSubstituteRecords(cloudRecords);
-          setSavedRecords(cloudRecords);
+          saveLocalSubstituteRecords(sortedCloudRecords);
+          setSavedRecords(sortedCloudRecords);
         }
       },
       (error) => {
@@ -1337,7 +1339,7 @@ export default function App() {
       : `ภาคเรียนที่ ${academicSettings.semester}`;
 
   return (
-    <div className="min-h-screen flex flex-col w-full overflow-x-hidden bg-slate-50 dark:bg-[#090D16] text-slate-900 dark:text-slate-100 transition-colors">
+    <div className="min-h-screen flex flex-col w-full overflow-x-hidden bg-[#F7F8FA] dark:bg-[#090D16] text-slate-900 dark:text-slate-100 transition-colors">
       <Header
         activeTab={activeTab}
         onSelectTab={(tab) => {
@@ -1351,79 +1353,62 @@ export default function App() {
         academicSettings={academicSettings}
       />
 
-      <main className="flex-1 w-full max-w-[1400px] mx-auto px-3 sm:px-5 lg:px-6 py-4 sm:py-5 space-y-4">
-        {/* แถบสรุปสถานะภาพรวมของโรงเรียน (ข้อมูลจริงจากฐานข้อมูล) */}
+      <main className="flex-1 w-full max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-5">
+        {/* แถบข้อมูลบริบทแบบเรียบง่าย ไม่รกตา */}
         <section
           aria-label="ภาพรวมข้อมูลระบบ"
-          className="bg-white dark:bg-[#111827] border border-slate-200/90 dark:border-slate-800 rounded-xl px-4 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)] grid grid-cols-2 lg:grid-cols-4 gap-3.5 lg:gap-0 lg:divide-x lg:divide-slate-200 dark:lg:divide-slate-800 print:hidden"
+          className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pb-3 border-b border-slate-200/75 dark:border-slate-800/80 text-xs sm:text-[13px] text-slate-500 dark:text-slate-400 print:hidden"
         >
-          <div className="lg:pr-5 flex flex-col gap-0.5 min-w-0">
-            <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              บุคลากรในฐานข้อมูล
-            </span>
-            <span className="text-sm font-bold text-slate-900 dark:text-slate-50 tabular-nums whitespace-nowrap">
-              {teachers.length} ท่าน
-              <span className="font-medium text-xs text-slate-500 dark:text-slate-400 ml-1.5">
-                (ครู {regularTeacherCount} · นศ. {studentTeacherCount})
-              </span>
-            </span>
-          </div>
-
-          <div className="lg:px-5 flex flex-col items-start gap-0.5 min-w-0">
-            <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              ภาคเรียนที่ใช้งาน
-            </span>
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0">
             <button
               type="button"
               onClick={() => setActiveTab("database")}
-              className="text-sm font-bold text-blue-700 dark:text-blue-400 hover:underline cursor-pointer tabular-nums whitespace-nowrap"
+              className="font-semibold text-slate-800 dark:text-slate-100 hover:text-blue-700 dark:hover:text-blue-400 transition-colors cursor-pointer tabular-nums whitespace-nowrap"
             >
               {semesterDisplayLabel} / {academicSettings.academicYear}
             </button>
+            <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">·</span>
+            <span className="tabular-nums whitespace-nowrap">
+              บุคลากร <strong className="font-semibold text-slate-700 dark:text-slate-200">{teachers.length}</strong> ท่าน
+              <span className="hidden sm:inline text-slate-400 dark:text-slate-500 ml-1">
+                (ครู {regularTeacherCount} · นศ. {studentTeacherCount})
+              </span>
+            </span>
+            <span className="hidden md:inline text-slate-300 dark:text-slate-700" aria-hidden="true">·</span>
+            <span className="hidden md:inline truncate">
+              ผู้รับผิดชอบ <strong className="font-medium text-slate-700 dark:text-slate-300">{academicSettings.plannerName}</strong>
+            </span>
           </div>
 
-          <div className="lg:px-5 flex flex-col items-start gap-0.5 min-w-0">
-            <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              ใบสอนแทนที่บันทึก
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                setDatabaseFocusTarget({
-                  subTab: "records",
-                  scrollToRecordsList: true,
-                  nonce: Date.now(),
-                });
-                setActiveTab("database");
-              }}
-              title="คลิกเพื่อดูรายการใบสอนแทนที่บันทึกไว้ทั้งหมด"
-              aria-label={`ดูรายการใบสอนแทนที่บันทึกไว้ทั้งหมด ${savedRecords.length} รายการ`}
-              className="text-sm font-bold text-blue-700 dark:text-blue-400 hover:underline cursor-pointer tabular-nums whitespace-nowrap text-left"
-            >
-              {savedRecords.length} รายการ
-            </button>
-          </div>
-
-          <div className="lg:pl-5 flex flex-col gap-0.5 min-w-0">
-            <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              ผู้รับผิดชอบเอกสาร
-            </span>
-            <span className="text-sm font-semibold text-slate-800 dark:text-slate-200 truncate w-full">
-              {academicSettings.plannerName}
-            </span>
-          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setDatabaseFocusTarget({
+                subTab: "records",
+                scrollToRecordsList: true,
+                nonce: Date.now(),
+              });
+              setActiveTab("database");
+            }}
+            title="คลิกเพื่อดูรายการใบสอนแทนที่บันทึกไว้ทั้งหมด (เรียงตามวันที่)"
+            aria-label={`ดูรายการใบสอนแทนที่บันทึกไว้ทั้งหมด ${savedRecords.length} รายการ`}
+            className="inline-flex items-center gap-1.5 font-semibold text-blue-700 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline transition-colors cursor-pointer tabular-nums whitespace-nowrap shrink-0"
+          >
+            <span>ใบสอนแทนที่บันทึกไว้ {savedRecords.length} รายการ</span>
+            <span aria-hidden="true">→</span>
+          </button>
         </section>
 
         {saveToastMessage && (
           <div
             role="status"
-            className="px-4 py-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200 text-sm font-semibold flex items-center justify-between shadow-xs print:hidden"
+            className="px-4 py-2.5 rounded-xl bg-emerald-50/90 dark:bg-emerald-950/60 border border-emerald-200/80 dark:border-emerald-800/80 text-emerald-900 dark:text-emerald-200 text-xs sm:text-sm font-medium flex items-center justify-between print:hidden"
           >
             <span>{saveToastMessage}</span>
             <button
               type="button"
               onClick={() => setSaveToastMessage("")}
-              className="text-xs font-bold underline ml-3 cursor-pointer shrink-0"
+              className="text-xs font-semibold underline ml-3 cursor-pointer shrink-0"
             >
               ปิด
             </button>
@@ -1459,7 +1444,14 @@ export default function App() {
             onSaveCurrentRecord={handleSaveCurrentSubstituteRecord}
             onLoadSavedRecord={handleLoadSubstituteRecord}
             onDeleteSavedRecord={handleDeleteSubstituteRecord}
-            onOpenDatabaseTab={() => setActiveTab("database")}
+            onOpenDatabaseTab={() => {
+              setDatabaseFocusTarget({
+                subTab: "records",
+                scrollToRecordsList: true,
+                nonce: Date.now(),
+              });
+              setActiveTab("database");
+            }}
           />
         )}
 

@@ -34,33 +34,37 @@ export const Header: React.FC<HeaderProps> = ({
       : `ภาคเรียนที่ ${academicSettings.semester}`;
 
   return (
-    <header className="sticky top-0 z-30 bg-white/95 dark:bg-[#111827]/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 border-t-[3px] border-t-blue-700 dark:border-t-blue-500 px-3 sm:px-5 lg:px-6 w-full print:hidden">
+    <header className="sticky top-0 z-30 bg-white/95 dark:bg-[#0D1321]/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/90 px-4 sm:px-6 lg:px-8 w-full print:hidden">
       <div className="max-w-[1400px] mx-auto">
-        {/* Desktop 3-Zone Top Bar & Mobile Compact Top Row */}
-        <div className="h-14 sm:h-16 flex items-center justify-between gap-3">
-          {/* Zone 1: Brand Crest & Product Title */}
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+        {/* Desktop 3-Zone Top Bar */}
+        <div className="h-15 sm:h-16 flex items-center justify-between gap-4">
+          {/* Zone 1: Brand Crest & Title */}
+          <button
+            type="button"
+            onClick={() => onSelectTab("planner")}
+            className="flex items-center gap-2.5 sm:gap-3 min-w-0 text-left cursor-pointer group"
+          >
             <img
               id="lg"
               src={LEFT_SCHOOL_LOGO_URL}
               alt="ตราโรงเรียนวรคุณอุปถัมภ์"
               referrerPolicy="no-referrer"
-              className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-white p-0.5 ring-1 ring-slate-200 dark:ring-slate-700 object-contain shrink-0"
+              className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-white p-0.5 ring-1 ring-slate-200/90 dark:ring-slate-700/90 object-contain shrink-0"
             />
             <div className="min-w-0">
-              <h1 className="text-sm sm:text-base font-bold leading-tight tracking-tight text-slate-900 dark:text-slate-50 truncate">
+              <h1 className="text-sm sm:text-[15px] font-bold leading-tight tracking-tight text-slate-900 dark:text-slate-50 truncate group-hover:text-blue-700 dark:group-hover:text-blue-400 transition-colors">
                 ระบบจัดสอนแทน
               </h1>
-              <p className="text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400 truncate">
+              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
                 โรงเรียนวรคุณอุปถัมภ์
               </p>
             </div>
-          </div>
+          </button>
 
-          {/* Zone 2 (Desktop): Clean Underline / Minimal Tab Navigation */}
+          {/* Zone 2 (Desktop): Clean Editorial Underline Tabs */}
           <nav
             aria-label="เมนูหลัก"
-            className="hidden lg:flex items-center gap-1 bg-slate-100/90 dark:bg-slate-800/70 p-1 rounded-xl border border-slate-200/80 dark:border-slate-700/70"
+            className="hidden lg:flex items-center gap-1 h-full"
           >
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
@@ -70,28 +74,40 @@ export const Header: React.FC<HeaderProps> = ({
                   key={item.id}
                   type="button"
                   onClick={() => onSelectTab(item.id)}
-                  className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-sm font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`relative h-full inline-flex items-center gap-2 px-4 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     isActive
-                      ? "bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs ring-1 ring-slate-200/70 dark:ring-slate-700"
-                      : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/50 dark:hover:bg-slate-800"
+                      ? "text-blue-700 dark:text-blue-400"
+                      : "text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
                   }`}
                 >
-                  <Icon className="w-4 h-4 shrink-0" />
+                  <Icon
+                    className={`w-4 h-4 shrink-0 ${
+                      isActive
+                        ? "text-blue-700 dark:text-blue-400"
+                        : "text-slate-400 dark:text-slate-500"
+                    }`}
+                  />
                   <span>{item.label}</span>
+                  {isActive && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute bottom-0 left-3 right-3 h-[2px] rounded-full bg-blue-700 dark:bg-blue-400"
+                    />
+                  )}
                 </button>
               );
             })}
           </nav>
 
-          {/* Zone 3: Term Selector & Theme Toggle */}
+          {/* Zone 3: Minimal Term Shortcut & Theme Toggle */}
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => onSelectTab("database")}
               title="ตั้งค่าภาคเรียนและปีการศึกษา"
-              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 hover:border-blue-300 dark:hover:border-blue-600 hover:bg-blue-50/60 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/80 dark:hover:bg-slate-800/80 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Calendar className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+              <Calendar className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 shrink-0" />
               <span className="tabular-nums">
                 {semesterLabel} / {academicSettings.academicYear}
               </span>
@@ -101,18 +117,13 @@ export const Header: React.FC<HeaderProps> = ({
               type="button"
               onClick={onToggleDarkMode}
               aria-label={darkMode ? "สลับเป็นโหมดสว่าง" : "สลับเป็นโหมดมืด"}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              title={darkMode ? "สลับเป็นโหมดสว่าง" : "สลับเป็นโหมดมืด"}
+              className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors shrink-0 cursor-pointer"
             >
               {darkMode ? (
-                <>
-                  <Sun className="w-4 h-4 text-amber-500 shrink-0" />
-                  <span className="hidden sm:inline">สว่าง</span>
-                </>
+                <Sun className="w-4 h-4 text-amber-400 shrink-0" />
               ) : (
-                <>
-                  <Moon className="w-4 h-4 text-slate-600 shrink-0" />
-                  <span className="hidden sm:inline">มืด</span>
-                </>
+                <Moon className="w-4 h-4 text-slate-600 shrink-0" />
               )}
             </button>
           </div>
@@ -121,7 +132,7 @@ export const Header: React.FC<HeaderProps> = ({
         {/* Mobile / Tablet Compact Sub-Nav Strip */}
         <nav
           aria-label="เมนูหลักมือถือ"
-          className="grid grid-cols-4 lg:hidden gap-1 pb-2"
+          className="grid grid-cols-4 lg:hidden gap-1 pb-2.5"
         >
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
@@ -131,10 +142,10 @@ export const Header: React.FC<HeaderProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => onSelectTab(item.id)}
-                className={`flex items-center justify-center gap-1 px-1.5 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-all whitespace-nowrap min-w-0 cursor-pointer ${
+                className={`flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap min-w-0 cursor-pointer ${
                   isActive
-                    ? "bg-blue-700 text-white shadow-xs"
-                    : "bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+                    ? "bg-blue-700 text-white"
+                    : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80"
                 }`}
               >
                 <Icon className="w-3.5 h-3.5 shrink-0 hidden sm:block" />

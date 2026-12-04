@@ -3513,3 +3513,178 @@ export function filterTeachersByQuery(
   return scored.map((item) => item.teacher);
 }
 
+export type RecordDateSortOrder = "desc" | "asc";
+
+export interface SortableSubstituteRecord {
+  selectedDate: string;
+  updatedAtIso?: string;
+  recordId?: string;
+}
+
+function parseIsoDateKey(dateStr: string | undefined | null): number {
+  const match = String(dateStr || "")
+    .trim()
+    .match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (!match) return -1;
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  if (!Number.isFinite(y) || m < 1 || m > 12 || d < 1 || d > 31) return -1;
+  return y * 10000 + m * 100 + d;
+}
+
+/**
+ * เรียงลำดับรายการใบสอนแทนที่บันทึกไว้ตามวันที่สอนแทน (selectedDate) อย่างแม่นยำ
+ * - order = "desc": วันที่ล่าสุดขึ้นก่อน (ค่าเริ่มต้น)
+ * - order = "asc": วันที่เก่าสุดขึ้นก่อน
+ * - หากวันเดียวกัน เรียงตามเวลาบันทึกล่าสุด (updatedAtIso) แล้วตาม recordId
+ * - รายการที่ไม่มีวันที่หรือวันที่ไม่ถูกต้องจะถูกจัดไว้ท้ายรายการเสมอ
+ */
+export function sortSubstituteRecordsByDate<T extends SortableSubstituteRecord>(
+  records: readonly T[],
+  order: RecordDateSortOrder = "desc"
+): T[] {
+  const direction = order === "asc" ? 1 : -1;
+  return [...records].sort((a, b) => {
+    const keyA = parseIsoDateKey(a.selectedDate);
+    const keyB = parseIsoDateKey(b.selectedDate);
+
+    if (keyA < 0 && keyB < 0) {
+      return String(a.recordId || "").localeCompare(String(b.recordId || ""));
+    }
+    if (keyA < 0) return 1;
+    if (keyB < 0) return -1;
+
+    if (keyA !== keyB) {
+      return (keyA - keyB) * direction;
+    }
+
+    const updatedA = String(a.updatedAtIso || "");
+    const updatedB = String(b.updatedAtIso || "");
+    if (updatedA !== updatedB) {
+      return updatedB.localeCompare(updatedA);
+    }
+
+    return String(a.recordId || "").localeCompare(String(b.recordId || ""));
+  });
+}
+
+const THAI_MONTHS_SHORT = [
+  "ม.ค.",
+  "ก.พ.",
+  "มี.ค.",
+  "เม.ย.",
+  "พ.ค.",
+  "มิ.ย.",
+  "ก.ค.",
+  "ส.ค.",
+  "ก.ย.",
+  "ต.ค.",
+  "พ.ย.",
+  "ธ.ค.",
+];
+
+const THAI_MONTHS_FULL = [
+  "มกราคม",
+  "กุมภาพันธ์",
+  "มีนาคม",
+  "เมษายน",
+  "พฤษภาคม",
+  "มิถุนายน",
+  "กรกฎาคม",
+  "สิงหาคม",
+  "กันยายน",
+  "ตุลาคม",
+  "พฤศจิกายน",
+  "ธันวาคม",
+];
+
+const THAI_WEEKDAYS_FULL = [
+  "อาทิตย์",
+  "จันทร์",
+  "อังคาร",
+  "พุธ",
+  "พฤหัสบดี",
+  "ศุกร์",
+  "เสาร์",
+];
+
+const THAI_WEEKDAYS_SHORT = ["อา.", "จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส."];
+
+export interface ThaiDateDisplayParts {
+  dayNum: string;
+  shortMonth: string;
+  shortBuddhistYear: string;
+  fullBuddhistYear: string;
+  fullMonthYear: string;
+  monthKey: string;
+  weekdayShort: string;
+  weekdayFull: string;
+}
+
+/**
+ * แยกองค์ประกอบวันที่ภาษาไทยจาก YYYY-MM-DD เพื่อจัดวางแบบ Date-first ที่อ่านง่าย
+ */
+export function getThaiDateDisplayParts(
+  dateStr: string | undefined | null
+): ThaiDateDisplayParts | null {
+  const match = String(dateStr || "")
+    .trim()
+    .match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (!match) return null;
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+  const dt = new Date(y, m - 1, d);
+  if (Number.isNaN(dt.getTime())) return null;
+
+  const buddhistYear = y + 543;
+  const weekdayIdx = dt.getDay();
+  return {
+    dayNum: String(d),
+    shortMonth: THAI_MONTHS_SHORT[m - 1] || "",
+    shortBuddhistYear: String(buddhistYear).slice(-2),
+    fullBuddhistYear: String(buddhistYear),
+    fullMonthYear: `${THAI_MONTHS_FULL[m - 1] || ""} ${buddhistYear}`,
+    monthKey: `${y}-${String(m).padStart(2, "0")}`,
+    weekdayShort: THAI_WEEKDAYS_SHORT[weekdayIdx] || "",
+    weekdayFull: `วัน${THAI_WEEKDAYS_FULL[weekdayIdx] || ""}`,
+  };
+}
+
+export interface MonthRecordGroup<T> {
+  monthKey: string;
+  monthLabel: string;
+  records: T[];
+}
+
+/**
+ * จัดกลุ่มรายการใบสอนแทนตามเดือน (พร้อมเรียงลำดับตามวันที่อย่างถูกต้องภายในแต่ละเดือนและระหว่างเดือน)
+ */
+export function groupSubstituteRecordsByMonth<T extends SortableSubstituteRecord>(
+  records: readonly T[],
+  order: RecordDateSortOrder = "desc"
+): MonthRecordGroup<T>[] {
+  const sorted = sortSubstituteRecordsByDate(records, order);
+  const groups: MonthRecordGroup<T>[] = [];
+  const groupMap = new Map<string, MonthRecordGroup<T>>();
+
+  for (const rec of sorted) {
+    const parts = getThaiDateDisplayParts(rec.selectedDate);
+    const monthKey = parts ? parts.monthKey : "unknown";
+    const monthLabel = parts ? parts.fullMonthYear : "ไม่ระบุวันที่";
+
+    let group = groupMap.get(monthKey);
+    if (!group) {
+      group = { monthKey, monthLabel, records: [] };
+      groupMap.set(monthKey, group);
+      groups.push(group);
+    }
+    group.records.push(rec);
+  }
+
+  return groups;
+}
+
+

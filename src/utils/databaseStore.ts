@@ -17,7 +17,10 @@ import {
   hydrateTeacherSchedule,
   setRuntimeTeachers,
 } from "../data/teachers";
-import { setRuntimeSubjectMappings } from "./scheduler";
+import {
+  setRuntimeSubjectMappings,
+  sortSubstituteRecordsByDate,
+} from "./scheduler";
 import {
   DEFAULT_DOCUMENT_SIGNATORIES,
   setRuntimeDocumentSignatories,
@@ -242,7 +245,7 @@ export function loadLocalSubstituteRecords(): SavedSubstituteRecord[] {
     const raw = localStorage.getItem(LOCAL_RECORDS_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as SavedSubstituteRecord[];
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed) ? sortSubstituteRecordsByDate(parsed, "desc") : [];
   } catch {
     return [];
   }
@@ -251,7 +254,8 @@ export function loadLocalSubstituteRecords(): SavedSubstituteRecord[] {
 export function saveLocalSubstituteRecords(records: SavedSubstituteRecord[]): void {
   try {
     if (typeof localStorage !== "undefined") {
-      localStorage.setItem(LOCAL_RECORDS_KEY, JSON.stringify(records));
+      const sorted = sortSubstituteRecordsByDate(records, "desc");
+      localStorage.setItem(LOCAL_RECORDS_KEY, JSON.stringify(sorted));
     }
   } catch {
     // Ignore storage quota errors
@@ -625,10 +629,10 @@ export async function upsertSubstituteRecordInDatabase(
     updatedAtIso: new Date().toISOString(),
   };
 
-  const nextRecords = [
-    updatedItem,
-    ...currentRecords.filter((r) => r.recordId !== cleanRecordId),
-  ];
+  const nextRecords = sortSubstituteRecordsByDate(
+    [updatedItem, ...currentRecords.filter((r) => r.recordId !== cleanRecordId)],
+    "desc"
+  );
   saveLocalSubstituteRecords(nextRecords);
 
   const path = `substitute_records/${cleanRecordId}`;

@@ -6,12 +6,10 @@ import {
   RefreshCw,
   Table2,
   Save,
-  Database,
   Trash2,
   FolderOpen,
   Maximize2,
   X,
-  UserPlus,
   Copy,
   Check,
   AlertTriangle,
@@ -52,8 +50,10 @@ import {
   getSubjectNameFromCourse,
   getTeacherById,
   getTeacherClasses,
+  getThaiDateDisplayParts,
   isTeacherExemptFromNeedingSubstitute,
   resolveTeacherReason,
+  sortSubstituteRecordsByDate,
 } from "../utils/scheduler";
 import {
   LEFT_SCHOOL_LOGO_URL,
@@ -151,7 +151,6 @@ export const SubstitutePlanner: React.FC<SubstitutePlannerProps> = ({
   const previewDataUrl = previewPages[0] || "";
   const [fontReadyTick, setFontReadyTick] = useState<number>(0);
   const [fullscreenImageOpen, setFullscreenImageOpen] = useState<boolean>(false);
-  const [, setAddingTeacherPickerOpen] = useState<boolean>(false);
   const [teacherSearchQuery, setTeacherSearchQuery] = useState<string>("");
   const [teacherSearchOpen, setTeacherSearchOpen] = useState<boolean>(false);
   const [highlightedSearchIdx, setHighlightedSearchIdx] = useState<number>(0);
@@ -547,75 +546,63 @@ export const SubstitutePlanner: React.FC<SubstitutePlannerProps> = ({
     (t) => t.id === 100 || t.id === 101
   );
 
-  // รายชื่อครูที่ยังไม่ได้อยู่ในตารางลาวันนี้ และไม่ได้ยกเว้นการจัดสอนแทน
-  const availableTeachersToAdd = teachers.filter(
-    (t) =>
-      !allAbsentNumericIds.includes(t.id) &&
-      !isTeacherExemptFromNeedingSubstitute(t)
+  const sortedSavedRecords = useMemo(
+    () => sortSubstituteRecordsByDate(savedRecords, "desc"),
+    [savedRecords]
   );
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-[440px_1fr] xl:grid-cols-[460px_1fr] gap-4 sm:gap-5 items-start w-full">
+    <div className="grid grid-cols-1 lg:grid-cols-[430px_1fr] xl:grid-cols-[450px_1fr] gap-5 sm:gap-6 items-start w-full">
       {/* แผงตั้งค่าและจัดคาบสอนแทนด้านซ้าย */}
-      <section className="min-w-0 w-full bg-white dark:bg-[#111827] border border-slate-200/90 dark:border-slate-800 rounded-xl p-4 sm:p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] print:hidden space-y-5">
+      <section className="min-w-0 w-full bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-slate-800/90 rounded-2xl p-5 sm:p-6 print:hidden space-y-6">
         {/* ส่วนหัวแผงจัดสอนแทน */}
-        <div className="flex items-center justify-between gap-2 pb-3.5 border-b border-slate-100 dark:border-slate-800 flex-wrap">
+        <div className="flex items-center justify-between gap-2 pb-4 border-b border-slate-100 dark:border-slate-800/80 flex-wrap">
           <div>
             <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-50 tracking-tight">
               จัดครูสอนแทน
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              เลือกครูที่ลา วันที่ และตรวจสอบรายคาบ
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              ค้นหาครูที่ลา กำหนดวันที่ และตรวจคาบสอนแทน
             </p>
           </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            {selectedAbsentTeachers.length > 0 && (
-              <button
-                type="button"
-                id="btn-view-absent-timetables"
-                onClick={() =>
-                  onViewTeacherTimetable(selectedAbsentTeachers.map((t) => t.id))
-                }
-                title={`เปิดดูตารางสอนของครูที่ลา (${selectedAbsentTeachers
-                  .map((t) => t.n)
-                  .join(", ")})`}
-                className="text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:border-blue-300 hover:text-blue-700 dark:hover:text-blue-400 flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors"
-              >
-                <Table2 className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                <span>
-                  {selectedAbsentTeachers.length > 1
-                    ? `ดูตาราง (${selectedAbsentTeachers.length})`
-                    : "ดูตารางสอน"}
-                </span>
-              </button>
-            )}
+          {selectedAbsentTeachers.length > 0 && (
             <button
               type="button"
-              onClick={onOpenDatabaseTab}
-              className="text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors"
+              id="btn-view-absent-timetables"
+              onClick={() =>
+                onViewTeacherTimetable(selectedAbsentTeachers.map((t) => t.id))
+              }
+              title={`เปิดดูตารางสอนของครูที่ลา (${selectedAbsentTeachers
+                .map((t) => t.n)
+                .join(", ")})`}
+              className="text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-blue-300 hover:text-blue-700 dark:hover:text-blue-400 flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
             >
-              <Database className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-              <span>ฐานข้อมูล</span>
+              <Table2 className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+              <span>
+                {selectedAbsentTeachers.length > 1
+                  ? `ดูตาราง (${selectedAbsentTeachers.length})`
+                  : "ดูตารางสอน"}
+              </span>
             </button>
-          </div>
+          )}
         </div>
 
         {/* ขั้นตอนที่ 1: เลือกครูที่ลา (รองรับการพิมพ์ค้นหาชื่อเพื่อจัดสอนแทน) */}
-        <div className="space-y-2.5">
+        <div className="space-y-3">
           <div className="flex items-center justify-between gap-2">
             <label
               htmlFor="teacher-search-input"
-              className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2"
+              className="text-[13px] font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2"
             >
-              <span className="inline-flex items-center justify-center w-5 h-5 rounded-md bg-blue-700 text-white text-[11px] font-bold tabular-nums">
-                1
+              <span className="font-mono text-xs font-bold text-blue-700 dark:text-blue-400 tabular-nums">
+                01
               </span>
               <span>เลือกครูที่ลา / ติดราชการ</span>
             </label>
             {selectedAbsentTeachers.length > 0 && (
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2.5">
                 <span className="text-xs font-semibold text-blue-700 dark:text-blue-400 tabular-nums">
-                  เลือก {selectedAbsentTeachers.length} ท่าน
+                  {selectedAbsentTeachers.length} ท่าน
                 </span>
                 <button
                   type="button"
@@ -627,9 +614,9 @@ export const SubstitutePlanner: React.FC<SubstitutePlannerProps> = ({
                       onChangePrimaryTeacherId("");
                     }
                   }}
-                  className="text-xs font-medium text-slate-500 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400 underline cursor-pointer"
+                  className="text-xs font-medium text-slate-400 hover:text-red-600 dark:text-slate-500 dark:hover:text-red-400 transition-colors cursor-pointer"
                 >
-                  ล้างรายชื่อ
+                  ล้างทั้งหมด
                 </button>
               </div>
             )}
@@ -812,9 +799,9 @@ export const SubstitutePlanner: React.FC<SubstitutePlannerProps> = ({
             aria-label="เลือกครูผู้สอนตามกลุ่มสาระ"
             value={primaryTeacherId}
             onChange={(e) => onChangePrimaryTeacherId(e.target.value)}
-            className="w-full max-w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+            className="w-full max-w-full px-3 py-2 rounded-lg border border-slate-200/90 dark:border-slate-700/90 bg-slate-50/50 dark:bg-slate-900/60 text-slate-700 dark:text-slate-200 text-xs sm:text-[13px] font-medium focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 focus:bg-white dark:focus:bg-slate-900"
           >
-            <option value="">— หรือเลือกจากรายชื่อตามกลุ่มสาระ —</option>
+            <option value="">หรือเลือกจากรายชื่อตามกลุ่มสาระ...</option>
             {DEPARTMENT_GROUPS.map((group) => {
               const groupTeachers = regularTeachers.filter((t) => t.g === group);
               if (groupTeachers.length === 0) return null;
@@ -839,109 +826,62 @@ export const SubstitutePlanner: React.FC<SubstitutePlannerProps> = ({
             )}
           </select>
 
-          {/* รายชื่อครูที่เลือกในใบเดียวกัน + เพิ่มครูที่ลา */}
-          <div className="space-y-2 pt-0.5">
-            {selectedAbsentTeachers.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
-                {selectedAbsentTeachers.map((t) => {
-                  const tClasses = getTeacherClasses(
-                    t.id,
-                    selectedDate,
-                    includeSupervision
-                  );
-                  const tReason = resolveTeacherReason(t.id, reason, teacherReasons);
-                  return (
-                    <span
-                      key={t.id}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-slate-100"
+          {/* รายชื่อครูที่เลือกในใบเดียวกัน */}
+          {selectedAbsentTeachers.length > 0 && (
+            <div className="divide-y divide-slate-100 dark:divide-slate-800/80 border-t border-slate-100 dark:border-slate-800/80 pt-1">
+              {selectedAbsentTeachers.map((t) => {
+                const tClasses = getTeacherClasses(
+                  t.id,
+                  selectedDate,
+                  includeSupervision
+                );
+                const tReason = resolveTeacherReason(t.id, reason, teacherReasons);
+                return (
+                  <div
+                    key={t.id}
+                    className="py-2 flex items-center justify-between gap-2 text-xs sm:text-[13px]"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onViewTeacherTimetable(t.id)}
+                      title={`คลิกเพื่อดูตารางสอนของ ${t.id} ${t.n}`}
+                      className="min-w-0 flex items-center gap-2 text-left hover:text-blue-700 dark:hover:text-blue-400 transition-colors cursor-pointer"
                     >
-                      <button
-                        type="button"
-                        onClick={() => onViewTeacherTimetable(t.id)}
-                        title={`คลิกเพื่อดูตารางสอนของ ${t.id} ${t.n}`}
-                        className="inline-flex items-center gap-1 hover:underline cursor-pointer text-left"
-                      >
-                        <span className="font-mono text-blue-700 dark:text-blue-400 font-bold">
-                          {t.id}
-                        </span>
-                        <span className="font-semibold">{t.n}</span>
-                        <span className="text-slate-500 dark:text-slate-400 text-[11px] tabular-nums">
-                          · {tClasses.length} คาบ{selectedAbsentTeachers.length > 1 ? ` · ${tReason}` : ""}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        title={`นำ ${t.n} ออก`}
-                        onClick={() => onRemoveAbsentTeacher(String(t.id))}
-                        className="p-0.5 rounded hover:bg-red-100 dark:hover:bg-red-950 text-red-500 cursor-pointer"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </span>
-                  );
-                })}
-              </div>
-            )}
-
-            {selectedAbsentTeachers.length > 0 && (
-              <div className="flex items-center gap-2">
-                <UserPlus className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
-                <select
-                  id="add-teacher-select"
-                  aria-label="เลือกครูที่ลาเพิ่มเติมในตารางเดียวกัน"
-                  value=""
-                  onChange={(e) => {
-                    if (e.target.value) {
-                      onAddAbsentTeacher(e.target.value);
-                      setAddingTeacherPickerOpen(true);
-                    }
-                  }}
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-900 text-slate-700 dark:text-slate-200 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-                >
-                  <option value="">
-                    + เพิ่มครูที่ลาเพิ่มเติมในใบเดียวกัน...
-                  </option>
-                  {DEPARTMENT_GROUPS.map((group) => {
-                    const groupTeachers = availableTeachersToAdd.filter(
-                      (t) => !t.isStudentTeacher && t.g === group
-                    );
-                    if (groupTeachers.length === 0) return null;
-                    return (
-                      <optgroup key={group} label={`กลุ่มสาระ/งาน: ${group}`}>
-                        {groupTeachers.map((t) => (
-                          <option key={t.id} value={String(t.id)}>
-                            {t.id} {t.n} ({t.pdfGroup})
-                          </option>
-                        ))}
-                      </optgroup>
-                    );
-                  })}
-                  {availableTeachersToAdd.some((t) => t.isStudentTeacher) && (
-                    <optgroup label="นักศึกษาฝึกสอน">
-                      {availableTeachersToAdd
-                        .filter((t) => t.isStudentTeacher)
-                        .map((t) => (
-                          <option key={t.id} value={String(t.id)}>
-                            {t.id} {t.n} (นศ.ฝึกสอน · {t.pdfGroup})
-                          </option>
-                        ))}
-                    </optgroup>
-                  )}
-                </select>
-              </div>
-            )}
-          </div>
+                      <span className="font-mono text-xs font-bold text-blue-700 dark:text-blue-400 tabular-nums shrink-0">
+                        {t.id}
+                      </span>
+                      <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                        {t.n}
+                      </span>
+                      <span className="text-slate-400 dark:text-slate-500 text-xs tabular-nums shrink-0">
+                        · {tClasses.length} คาบ{selectedAbsentTeachers.length > 1 ? ` · ${tReason}` : ""}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      title={`นำ ${t.n} ออก`}
+                      aria-label={`นำ ${t.n} ออก`}
+                      onClick={() => onRemoveAbsentTeacher(String(t.id))}
+                      className="p-1 rounded-md text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/60 transition-colors cursor-pointer shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* ขั้นตอนที่ 2: กำหนดวันที่และภารกิจ */}
-        <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
+        <div className="pt-5 border-t border-slate-100 dark:border-slate-800/80 space-y-3">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <label
               htmlFor="dt"
-              className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2"
+              className="text-[13px] font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2"
             >
-              <span className="inline-flex items-center justify-center w-5 h-5 rounded-md bg-blue-700 text-white text-[11px] font-bold tabular-nums">
-                2
+              <span className="font-mono text-xs font-bold text-blue-700 dark:text-blue-400 tabular-nums">
+                02
               </span>
               <span>เลือกวันที่และเหตุผลการลา</span>
             </label>
@@ -993,15 +933,15 @@ export const SubstitutePlanner: React.FC<SubstitutePlannerProps> = ({
 
             {/* แจ้งเตือนเมื่อวันที่เลือกมีใบสอนแทนบันทึกอยู่ในประวัติแล้ว */}
             {matchingSavedRecordsForDate.length > 0 && (
-              <div className="mt-3 p-3 rounded-xl bg-amber-50/80 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/80 space-y-2">
+              <div className="mt-3 p-3 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/60 space-y-2.5">
                 <div className="flex items-start gap-2 text-xs text-amber-900 dark:text-amber-200">
-                  <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-                  <div className="font-semibold">
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <div className="font-semibold leading-snug">
                     วันที่ {formatThaiDate(selectedDate)} มีใบสอนแทนในประวัติแล้ว (
                     {matchingSavedRecordsForDate.length} รายการ)
                   </div>
                 </div>
-                <div className="space-y-1.5">
+                <div className="space-y-2 divide-y divide-amber-200/60 dark:divide-amber-800/40">
                   {matchingSavedRecordsForDate.map((rec) => {
                     const recIds = extractRecordTeacherIds(rec);
                     const unmergedIds = recIds.filter((id) => !cleanAbsentIds.includes(id));
@@ -1014,10 +954,10 @@ export const SubstitutePlanner: React.FC<SubstitutePlannerProps> = ({
                     return (
                       <div
                         key={rec.recordId}
-                        className="flex flex-wrap items-center justify-between gap-1.5 p-2 rounded-lg bg-white dark:bg-slate-900 border border-amber-200/80 dark:border-amber-800/60 text-xs"
+                        className="pt-2 first:pt-0 space-y-2 text-xs"
                       >
-                        <div className="min-w-0">
-                          <span className="font-bold text-slate-900 dark:text-slate-100">
+                        <div className="min-w-0 leading-relaxed break-words">
+                          <span className="font-semibold text-slate-900 dark:text-slate-100">
                             {/^\d{3}\s/.test(rec.absentTeacherName)
                               ? rec.absentTeacherName
                               : `${rec.absentTeacherId} ${rec.absentTeacherName}`}
@@ -1026,7 +966,7 @@ export const SubstitutePlanner: React.FC<SubstitutePlannerProps> = ({
                             ({rec.reason})
                           </span>
                         </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           <button
                             type="button"
                             onClick={() => {
@@ -1036,7 +976,7 @@ export const SubstitutePlanner: React.FC<SubstitutePlannerProps> = ({
                                 type: "ok",
                               });
                             }}
-                            className="px-2.5 py-1 rounded-md bg-blue-700 hover:bg-blue-800 text-white text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                            className="px-2.5 py-1 rounded-md bg-white dark:bg-slate-900 hover:bg-blue-50 dark:hover:bg-slate-800 text-blue-700 dark:text-blue-400 border border-blue-200 dark:border-blue-800/70 text-[11px] font-semibold flex items-center gap-1 cursor-pointer transition-colors"
                           >
                             <FolderOpen className="w-3 h-3" />
                             <span>เปิดใบเดิม</span>
@@ -1311,12 +1251,12 @@ export const SubstitutePlanner: React.FC<SubstitutePlannerProps> = ({
         {/* ขั้นตอนที่ 3: รายการคาบสอนที่ต้องจัดคนแทน */}
         <div
           id="plan"
-          className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3"
+          className="pt-5 border-t border-slate-100 dark:border-slate-800/80 space-y-3"
         >
           <div className="flex items-center justify-between gap-2 flex-wrap">
-            <div className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-              <span className="inline-flex items-center justify-center w-5 h-5 rounded-md bg-blue-700 text-white text-[11px] font-bold tabular-nums">
-                3
+            <div className="text-[13px] font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+              <span className="font-mono text-xs font-bold text-blue-700 dark:text-blue-400 tabular-nums">
+                03
               </span>
               <span>ตรวจสอบ / เลือกครูสอนแทนรายคาบ</span>
             </div>
@@ -1324,10 +1264,10 @@ export const SubstitutePlanner: React.FC<SubstitutePlannerProps> = ({
               type="button"
               id="au"
               onClick={onResetAutoAssign}
-              className="flex items-center gap-1 px-2.5 py-1 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/40 text-blue-700 dark:text-blue-400 hover:bg-blue-700 hover:text-white font-semibold text-xs transition-colors cursor-pointer whitespace-nowrap"
+              className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-blue-700 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/50 font-semibold text-xs transition-colors cursor-pointer whitespace-nowrap"
             >
               <RefreshCw className="w-3 h-3 shrink-0" />
-              <span>จัดอัตโนมัติใหม่</span>
+              <span>จัดใหม่</span>
             </button>
           </div>
 
@@ -1819,66 +1759,72 @@ export const SubstitutePlanner: React.FC<SubstitutePlannerProps> = ({
           </div>
         </div>
 
-        {/* รายการใบสอนแทนที่บันทึกไว้ล่าสุด */}
-        {savedRecords.length > 0 && (
-          <div className="pt-4 border-t border-slate-100 dark:border-slate-800">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
-                ประวัติที่บันทึกไว้ล่าสุด ({savedRecords.length})
+        {/* รายการใบสอนแทนที่บันทึกไว้ล่าสุด (เรียงตามวันที่ล่าสุดก่อน) */}
+        {sortedSavedRecords.length > 0 && (
+          <div className="pt-5 border-t border-slate-100 dark:border-slate-800/80">
+            <div className="flex items-center justify-between mb-2.5">
+              <span className="text-xs font-bold text-slate-700 dark:text-slate-200 tabular-nums">
+                ประวัติล่าสุดตามวันที่ ({sortedSavedRecords.length})
               </span>
               <button
                 type="button"
                 onClick={onOpenDatabaseTab}
                 className="text-xs font-semibold text-blue-700 dark:text-blue-400 hover:underline cursor-pointer"
               >
-                จัดการทั้งหมด
+                ดูทั้งหมด →
               </button>
             </div>
-            <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
-              {savedRecords.slice(0, 4).map((rec) => (
-                <div
-                  key={rec.recordId}
-                  className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800 text-xs"
-                >
-                  <div className="min-w-0 truncate">
-                    <span className="font-semibold text-slate-900 dark:text-slate-100">
-                      {/^\d{3}\s/.test(rec.absentTeacherName)
-                        ? rec.absentTeacherName
-                        : `${rec.absentTeacherId} ${rec.absentTeacherName}`}
-                    </span>{" "}
-                    <span className="text-slate-500 dark:text-slate-400 text-[11px]">
-                      · {formatThaiDate(rec.selectedDate)}
-                    </span>
+            <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+              {sortedSavedRecords.slice(0, 4).map((rec) => {
+                const dateParts = getThaiDateDisplayParts(rec.selectedDate);
+                return (
+                  <div
+                    key={rec.recordId}
+                    className="py-2 flex items-center justify-between gap-2.5 text-xs group"
+                  >
+                    <div className="min-w-0 flex items-center gap-2.5">
+                      <span className="font-mono text-[11px] font-semibold text-blue-700 dark:text-blue-400 tabular-nums shrink-0 w-16">
+                        {dateParts
+                          ? `${dateParts.dayNum} ${dateParts.shortMonth} ${dateParts.shortBuddhistYear}`
+                          : formatThaiDate(rec.selectedDate)}
+                      </span>
+                      <span className="font-medium text-slate-800 dark:text-slate-100 truncate">
+                        {/^\d{3}\s/.test(rec.absentTeacherName)
+                          ? rec.absentTeacherName
+                          : `${rec.absentTeacherId} ${rec.absentTeacherName}`}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => onLoadSavedRecord(rec)}
+                        title="โหลดใบสอนแทนนี้มาแก้ไข"
+                        className="px-2 py-1 rounded-md text-blue-700 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/60 text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors"
+                      >
+                        <FolderOpen className="w-3 h-3" />
+                        <span>เปิด</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteSavedRecord(rec.recordId)}
+                        title="ลบรายการนี้"
+                        aria-label={`ลบใบสอนแทน ${rec.absentTeacherName}`}
+                        className="p-1 rounded-md text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/60 cursor-pointer transition-colors"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => onLoadSavedRecord(rec)}
-                      title="โหลดมาแก้ไข"
-                      className="px-2 py-0.5 rounded-md bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer"
-                    >
-                      <FolderOpen className="w-3 h-3" />
-                      <span>เปิด</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDeleteSavedRecord(rec.recordId)}
-                      title="ลบ"
-                      className="p-1 rounded-md text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/60 cursor-pointer"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                    </button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}
       </section>
 
       {/* แผงแสดงตัวอย่างเอกสารใบสอนแทน (A4 Studio Preview) ด้านขวา */}
-      <section className="min-w-0 w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-6 shadow-xs flex flex-col">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 mb-4 border-b border-slate-100 dark:border-slate-800 print:hidden">
+      <section className="min-w-0 w-full bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-slate-800/90 rounded-2xl p-5 sm:p-6 flex flex-col">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 mb-5 border-b border-slate-100 dark:border-slate-800/80 print:hidden">
           <div className="flex items-center gap-3 flex-wrap min-w-0">
             <h2 className="text-base sm:text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100">
               ตัวอย่างแบบบันทึกการจัดสอนแทน

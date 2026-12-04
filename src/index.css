@@ -84,15 +84,15 @@
 
 /* Subtle drafting studio backdrop behind A4 document preview */
 .studio-desk-bg {
-  background-color: #eef2f7;
-  background-image: radial-gradient(rgba(100, 116, 139, 0.22) 1px, transparent 1px);
-  background-size: 16px 16px;
+  background-color: #f1f4f9;
+  background-image: radial-gradient(rgba(100, 116, 139, 0.14) 1px, transparent 1px);
+  background-size: 18px 18px;
 }
 
 .dark .studio-desk-bg {
   background-color: #090e1a;
-  background-image: radial-gradient(rgba(148, 163, 184, 0.14) 1px, transparent 1px);
-  background-size: 16px 16px;
+  background-image: radial-gradient(rgba(148, 163, 184, 0.1) 1px, transparent 1px);
+  background-size: 18px 18px;
 }
 
 /* Hide scrollbars cleanly for horizontal nav/filter strips on narrow screens */

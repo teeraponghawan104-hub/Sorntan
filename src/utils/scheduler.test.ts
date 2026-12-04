@@ -1335,6 +1335,77 @@ test("New-day blank workspace detection, blank cloud encoding, and type-to-searc
   assert.equal(filterTeachersByQuery(TEACHERS, "401").length, 0);
 });
 
+test("sortSubstituteRecordsByDate and groupSubstituteRecordsByMonth strictly order records chronologically by selectedDate", async () => {
+  const {
+    sortSubstituteRecordsByDate,
+    getThaiDateDisplayParts,
+    groupSubstituteRecordsByMonth,
+  } = await import("./scheduler");
+
+  const unsorted = [
+    { recordId: "rec_102_20261110", selectedDate: "2026-11-10", updatedAtIso: "2026-11-10T08:00:00.000Z" },
+    { recordId: "rec_305_20261204", selectedDate: "2026-12-04", updatedAtIso: "2026-12-04T07:00:00.000Z" },
+    { recordId: "rec_201_20261125", selectedDate: "2026-11-25", updatedAtIso: "2026-11-25T09:00:00.000Z" },
+    { recordId: "rec_403_20261125", selectedDate: "2026-11-25", updatedAtIso: "2026-11-25T11:30:00.000Z" },
+    { recordId: "rec_602_20261201", selectedDate: "2026-12-01", updatedAtIso: "2026-12-01T10:00:00.000Z" },
+    { recordId: "rec_invalid", selectedDate: "", updatedAtIso: "2026-12-05T00:00:00.000Z" },
+  ];
+
+  // Default / desc: newest date first, same-day tie-breaker by updatedAtIso desc, invalid date last
+  const desc = sortSubstituteRecordsByDate(unsorted, "desc");
+  assert.deepEqual(
+    desc.map((r) => r.recordId),
+    [
+      "rec_305_20261204",
+      "rec_602_20261201",
+      "rec_403_20261125",
+      "rec_201_20261125",
+      "rec_102_20261110",
+      "rec_invalid",
+    ]
+  );
+
+  // Asc: oldest valid date first, invalid date still sinks to bottom
+  const asc = sortSubstituteRecordsByDate(unsorted, "asc");
+  assert.deepEqual(
+    asc.map((r) => r.recordId),
+    [
+      "rec_102_20261110",
+      "rec_403_20261125",
+      "rec_201_20261125",
+      "rec_602_20261201",
+      "rec_305_20261204",
+      "rec_invalid",
+    ]
+  );
+
+  // Thai date parts
+  const parts = getThaiDateDisplayParts("2026-12-04");
+  assert.ok(parts);
+  assert.equal(parts.dayNum, "4");
+  assert.equal(parts.shortMonth, "ธ.ค.");
+  assert.equal(parts.shortBuddhistYear, "69");
+  assert.equal(parts.fullMonthYear, "ธันวาคม 2569");
+  assert.equal(parts.monthKey, "2026-12");
+  assert.equal(parts.weekdayFull, "วันศุกร์");
+
+  // Month grouping (desc)
+  const groupedDesc = groupSubstituteRecordsByMonth(unsorted.slice(0, 5), "desc");
+  assert.deepEqual(
+    groupedDesc.map((g) => g.monthKey),
+    ["2026-12", "2026-11"]
+  );
+  assert.deepEqual(
+    groupedDesc[0].records.map((r) => r.selectedDate),
+    ["2026-12-04", "2026-12-01"]
+  );
+  assert.deepEqual(
+    groupedDesc[1].records.map((r) => r.selectedDate),
+    ["2026-11-25", "2026-11-25", "2026-11-10"]
+  );
+});
+
+
 
 
 
