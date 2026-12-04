@@ -412,31 +412,44 @@ export interface AbsentTeacherEntry {
 }
 
 /**
- * ตรวจสอบว่าเป็นครูที่ได้รับการยกเว้นไม่ต้องจัดสอนแทนให้หรือไม่
- * ตามความต้องการของโรงเรียน: 302 ครูรณสิทธิ์ ประดับศรี (ชีววิทยา · ห้องชีวะ) ไม่ต้องจัดสอนแทนให้ครูท่านนี้
+ * ตรวจสอบว่าเป็นครูที่นำออกจากระบบ / ยกเว้นไม่ต้องจัดสอนแทนให้หรือไม่
+ * 302 ครูรณสิทธิ์ ประดับศรี และ 401 ครูมยุรา สอนภักดี นำออกจากตารางสอนแล้ว
  */
 export function isTeacherExemptFromNeedingSubstitute(
   teacherOrId: TeacherRecord | number | string | undefined
 ): boolean {
   if (!teacherOrId) return false;
   if (typeof teacherOrId === "object") {
-    if (teacherOrId.id === 302) return true;
-    if (teacherOrId.n && teacherOrId.n.includes("รณสิทธิ์ ประดับศรี")) return true;
+    if (teacherOrId.id === 302 || teacherOrId.id === 401) return true;
+    if (
+      teacherOrId.n &&
+      (teacherOrId.n.includes("รณสิทธิ์ ประดับศรี") ||
+        teacherOrId.n.includes("มยุรา สอนภักดี"))
+    ) {
+      return true;
+    }
     return false;
   }
   const num = Number(teacherOrId);
-  return num === 302;
+  return num === 302 || num === 401;
 }
 
 /**
  * ตรวจสอบว่าเป็นครูที่ยกเว้นไม่ให้ไปสอนแทนผู้อื่นเด็ดขาดหรือไม่
  * 1) ผู้บริหารสถานศึกษา (100 ผอ., 101 รอง ผอ., 202 ผู้ช่วย ผอ., ฝ่ายบริหาร) ไม่จัดสอนแทนเด็ดขาด
- * 2) 302 ครูรณสิทธิ์ ประดับศรี (ชีววิทยา · ห้องชีวะ) ไม่ต้องให้ไปสอนแทนเด็ดขาด
+ * 2) 302 ครูรณสิทธิ์ ประดับศรี และ 401 ครูมยุรา สอนภักดี (นำออกจากตารางสอนแล้ว)
  */
 export function isExcludedFromSubstituting(teacher: TeacherRecord | undefined): boolean {
   if (!teacher) return false;
   if (isSchoolAdministrator(teacher)) return true;
-  if (teacher.id === 302 || teacher.n?.includes("รณสิทธิ์ ประดับศรี")) return true;
+  if (
+    teacher.id === 302 ||
+    teacher.id === 401 ||
+    teacher.n?.includes("รณสิทธิ์ ประดับศรี") ||
+    teacher.n?.includes("มยุรา สอนภักดี")
+  ) {
+    return true;
+  }
   return false;
 }
 
@@ -3424,3 +3437,79 @@ export function exportSubstituteStatsToCsv(
 
   return `\uFEFF${header}\n${rows.join("\n")}`;
 }
+
+/**
+ * ตรวจสอบว่าข้อมูลหน้าจัดสอนแทนที่ค้างไว้เป็นของวันปัจจุบันหรือไม่
+ * หากเป็นวันใหม่ (วันที่ไม่ตรงกับวันนี้) ระบบจะแสดงหน้าว่างเพื่อให้เริ่มจัดสอนแทนของวันใหม่ได้ทันที
+ */
+export function isWorkspaceForCurrentDay(
+  savedDate: string | undefined | null,
+  todayDate: string
+): boolean {
+  const cleanSaved = String(savedDate || "").trim();
+  const cleanToday = String(todayDate || "").trim();
+  if (!cleanSaved || !cleanToday) return false;
+  return cleanSaved === cleanToday;
+}
+
+/**
+ * ค้นหาครูและนักศึกษาฝึกสอนสำหรับช่องพิมพ์ค้นหาเพื่อจัดสอนแทน
+ * รองรับการพิมพ์รหัสครู, ชื่อ, นามสกุล, กลุ่มสาระ, ห้องเรียน หรือคำว่า "นศ." / "นักศึกษา"
+ */
+export function filterTeachersByQuery(
+  teachers: TeacherRecord[],
+  query: string,
+  excludeIds: (string | number)[] = []
+): TeacherRecord[] {
+  const excludedSet = new Set(excludeIds.map((id) => Number(id)).filter(Boolean));
+  const cleanQuery = String(query || "").trim().toLowerCase();
+  const tokens = cleanQuery.split(/\s+/).filter(Boolean);
+
+  const eligible = teachers.filter(
+    (t) => !isTeacherExemptFromNeedingSubstitute(t) && !excludedSet.has(t.id)
+  );
+
+  if (tokens.length === 0) {
+    return eligible;
+  }
+
+  const scored: { teacher: TeacherRecord; score: number }[] = [];
+
+  for (const t of eligible) {
+    const idStr = String(t.id).toLowerCase();
+    const nameStr = (t.n || "").toLowerCase();
+    const strippedName = nameStr
+      .replace(/^(ครู|นาย|นางสาว|นาง|ว่าที่\s*ร\.ต\.|ที่\s*ร\.ต\.)\s*/u, "")
+      .trim();
+    const groupStr = `${t.g || ""} ${t.pdfGroup || ""}`.toLowerCase();
+    const aliasStr = groupStr.includes("วิทยาศาสตร์") ? "วิทย์" : "";
+    const roleStr = t.isStudentTeacher ? "นศ.ฝึกสอน นักศึกษาฝึกสอน ฝึกสอน" : "ครูประจำการ";
+    const haystack = `${idStr} ${nameStr} ${strippedName} ${groupStr} ${aliasStr} ${(t.r || "").toLowerCase()} ${roleStr}`;
+
+    const allMatch = tokens.every((tok) => haystack.includes(tok));
+    if (!allMatch) continue;
+
+    let score = 50;
+    if (idStr === cleanQuery) {
+      score = 0;
+    } else if (idStr.startsWith(cleanQuery)) {
+      score = 5;
+    } else if (strippedName.startsWith(cleanQuery) || nameStr.startsWith(cleanQuery)) {
+      score = 10;
+    } else if (nameStr.includes(cleanQuery)) {
+      score = 20;
+    } else if (groupStr.includes(cleanQuery)) {
+      score = 30;
+    }
+
+    scored.push({ teacher: t, score });
+  }
+
+  scored.sort((a, b) => {
+    if (a.score !== b.score) return a.score - b.score;
+    return a.teacher.id - b.teacher.id;
+  });
+
+  return scored.map((item) => item.teacher);
+}
+

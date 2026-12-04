@@ -18,6 +18,7 @@ import {
   Clock,
   GitMerge,
   Ban,
+  Search,
 } from "lucide-react";
 import { DAYS, DEPARTMENT_GROUPS, TeacherRecord } from "../data/teachers";
 import {
@@ -32,6 +33,7 @@ import {
   doesTeacherTeachPrevPeriodExactClass,
   extractGradeLevel,
   extractRecordTeacherIds,
+  filterTeachersByQuery,
   findDoubleBookedSubstitutes,
   formatClassLevelLabel,
   formatCleanSubstituteName,
@@ -77,6 +79,7 @@ interface SubstitutePlannerProps {
   onChangePrimaryTeacherId: (id: string) => void;
   onAddAbsentTeacher: (teacherId?: string) => void;
   onRemoveAbsentTeacher: (teacherId: string) => void;
+  onClearAbsentTeachers?: () => void;
   selectedDate: string;
   onChangeDate: (date: string) => void;
   reason: string;
@@ -110,6 +113,7 @@ export const SubstitutePlanner: React.FC<SubstitutePlannerProps> = ({
   onChangePrimaryTeacherId,
   onAddAbsentTeacher,
   onRemoveAbsentTeacher,
+  onClearAbsentTeachers,
   selectedDate,
   onChangeDate,
   reason,
@@ -134,6 +138,7 @@ export const SubstitutePlanner: React.FC<SubstitutePlannerProps> = ({
   onOpenDatabaseTab,
 }) => {
   const paperRef = useRef<HTMLDivElement | null>(null);
+  const searchBoxRef = useRef<HTMLDivElement | null>(null);
   const lastRenderedKeyRef = useRef<string>("");
   const [statusMsg, setStatusMsg] = useState<{ text: string; type: "ok" | "err" | "info" | "" }>({
     text: "",
@@ -147,6 +152,34 @@ export const SubstitutePlanner: React.FC<SubstitutePlannerProps> = ({
   const [fontReadyTick, setFontReadyTick] = useState<number>(0);
   const [fullscreenImageOpen, setFullscreenImageOpen] = useState<boolean>(false);
   const [, setAddingTeacherPickerOpen] = useState<boolean>(false);
+  const [teacherSearchQuery, setTeacherSearchQuery] = useState<string>("");
+  const [teacherSearchOpen, setTeacherSearchOpen] = useState<boolean>(false);
+  const [highlightedSearchIdx, setHighlightedSearchIdx] = useState<number>(0);
+
+  // ปิดรายการค้นหาชื่อครูเมื่อคลิกพื้นที่อื่นนอกช่องค้นหา
+  useEffect(() => {
+    if (!teacherSearchOpen) return;
+    const handleClickOutside = (event: MouseEvent) => {
+      if (
+        searchBoxRef.current &&
+        !searchBoxRef.current.contains(event.target as Node)
+      ) {
+        setTeacherSearchOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, [teacherSearchOpen]);
+
+  // กรองรายชื่อครูที่ตรงกับคำค้นหา (ชื่อ-สกุล, รหัสครู, กลุ่มสาระ, นศ.ฝึกสอน)
+  const searchResults = useMemo(
+    () => filterTeachersByQuery(teachers, teacherSearchQuery),
+    [teachers, teacherSearchQuery]
+  );
+
+  useEffect(() => {
+    setHighlightedSearchIdx(0);
+  }, [teacherSearchQuery, teacherSearchOpen]);
 
   // สถิติการสอนแทนสะสมของครูแต่ละท่านจากประวัติที่บันทึกไว้
   const substituteStats = useMemo(
@@ -159,7 +192,7 @@ export const SubstitutePlanner: React.FC<SubstitutePlannerProps> = ({
     return cnt > 0 ? ` · สอนแทนสะสม ${cnt} คาบ` : "";
   };
 
-  // ไม่รวมครูที่ได้รับการยกเว้นไม่ต้องจัดสอนแทนให้ (302 ครูรณสิทธิ์ ประดับศรี)
+  // ไม่รวมครูที่นำออกจากระบบแล้ว (302 ครูรณสิทธิ์ ประดับศรี และ 401 ครูมยุรา สอนภักดี)
   const regularTeachers = useMemo(
     () =>
       teachers.filter(
@@ -567,11 +600,11 @@ export const SubstitutePlanner: React.FC<SubstitutePlannerProps> = ({
           </div>
         </div>
 
-        {/* ขั้นตอนที่ 1: เลือกครูที่ลา */}
+        {/* ขั้นตอนที่ 1: เลือกครูที่ลา (รองรับการพิมพ์ค้นหาชื่อเพื่อจัดสอนแทน) */}
         <div className="space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <label
-              htmlFor="ta"
+              htmlFor="teacher-search-input"
               className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2"
             >
               <span className="inline-flex items-center justify-center w-5 h-5 rounded-md bg-blue-700 text-white text-[11px] font-bold tabular-nums">
@@ -579,20 +612,209 @@ export const SubstitutePlanner: React.FC<SubstitutePlannerProps> = ({
               </span>
               <span>เลือกครูที่ลา / ติดราชการ</span>
             </label>
-            {selectedAbsentTeachers.length > 1 && (
-              <span className="text-xs font-semibold text-blue-700 dark:text-blue-400 tabular-nums">
-                เลือก {selectedAbsentTeachers.length} ท่าน
-              </span>
+            {selectedAbsentTeachers.length > 0 && (
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-semibold text-blue-700 dark:text-blue-400 tabular-nums">
+                  เลือก {selectedAbsentTeachers.length} ท่าน
+                </span>
+                <button
+                  type="button"
+                  id="btn-clear-absent-teachers"
+                  onClick={() => {
+                    if (onClearAbsentTeachers) {
+                      onClearAbsentTeachers();
+                    } else {
+                      onChangePrimaryTeacherId("");
+                    }
+                  }}
+                  className="text-xs font-medium text-slate-500 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400 underline cursor-pointer"
+                >
+                  ล้างรายชื่อ
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* ช่องพิมพ์ค้นหาชื่อ / รหัสครู / กลุ่มสาระ เพื่อจัดสอนแทนได้ทันที */}
+          <div ref={searchBoxRef} className="relative">
+            <div className="relative">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                id="teacher-search-input"
+                role="combobox"
+                aria-expanded={teacherSearchOpen}
+                aria-controls="teacher-search-listbox"
+                aria-autocomplete="list"
+                aria-label="พิมพ์หาชื่อครู รหัสครู หรือกลุ่มสาระ เพื่อจัดสอนแทน"
+                value={teacherSearchQuery}
+                onFocus={() => setTeacherSearchOpen(true)}
+                onChange={(e) => {
+                  setTeacherSearchQuery(e.target.value);
+                  setTeacherSearchOpen(true);
+                }}
+                onKeyDown={(e) => {
+                  if (!teacherSearchOpen && (e.key === "ArrowDown" || e.key === "Enter")) {
+                    setTeacherSearchOpen(true);
+                    return;
+                  }
+                  if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    setHighlightedSearchIdx((prev) =>
+                      searchResults.length > 0 ? (prev + 1) % searchResults.length : 0
+                    );
+                  } else if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setHighlightedSearchIdx((prev) =>
+                      searchResults.length > 0
+                        ? (prev - 1 + searchResults.length) % searchResults.length
+                        : 0
+                    );
+                  } else if (e.key === "Enter") {
+                    e.preventDefault();
+                    const picked = searchResults[highlightedSearchIdx];
+                    if (picked) {
+                      if (!allAbsentNumericIds.includes(picked.id)) {
+                        if (cleanAbsentIds.length === 0) {
+                          onChangePrimaryTeacherId(String(picked.id));
+                        } else {
+                          onAddAbsentTeacher(String(picked.id));
+                        }
+                      }
+                      setTeacherSearchQuery("");
+                      setTeacherSearchOpen(false);
+                    }
+                  } else if (e.key === "Escape") {
+                    setTeacherSearchOpen(false);
+                  }
+                }}
+                placeholder={
+                  selectedAbsentTeachers.length === 0
+                    ? "พิมพ์ค้นหาชื่อ นามสกุล รหัสครู หรือกลุ่มสาระ..."
+                    : "พิมพ์ชื่อหรือรหัสครู เพื่อเพิ่มครูที่ลาในใบเดียวกัน..."
+                }
+                className="w-full pl-9 pr-8 py-2 rounded-lg border border-blue-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 text-sm font-medium placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-600"
+              />
+              {teacherSearchQuery && (
+                <button
+                  type="button"
+                  aria-label="ล้างคำค้นหาชื่อครู"
+                  onClick={() => {
+                    setTeacherSearchQuery("");
+                    setTeacherSearchOpen(true);
+                  }}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            {teacherSearchOpen && (
+              <div
+                id="teacher-search-listbox"
+                role="listbox"
+                className="absolute left-0 right-0 mt-1.5 max-h-64 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg z-30 divide-y divide-slate-100 dark:divide-slate-800"
+              >
+                {searchResults.length === 0 ? (
+                  <div className="px-3.5 py-3 text-xs text-slate-500 dark:text-slate-400 text-center">
+                    ไม่พบรายชื่อครูที่ตรงกับ &ldquo;{teacherSearchQuery}&rdquo;
+                  </div>
+                ) : (
+                  searchResults.map((t, idx) => {
+                    const isAlreadySelected = allAbsentNumericIds.includes(t.id);
+                    const isHighlighted = idx === highlightedSearchIdx;
+                    const dayClassesCount =
+                      dayIdx >= 0
+                        ? getTeacherClasses(t.id, selectedDate, includeSupervision).length
+                        : 0;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        role="option"
+                        aria-selected={isAlreadySelected}
+                        onMouseEnter={() => setHighlightedSearchIdx(idx)}
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          if (!isAlreadySelected) {
+                            if (cleanAbsentIds.length === 0) {
+                              onChangePrimaryTeacherId(String(t.id));
+                            } else {
+                              onAddAbsentTeacher(String(t.id));
+                            }
+                          }
+                          setTeacherSearchQuery("");
+                          setTeacherSearchOpen(false);
+                        }}
+                        className={`w-full px-3 py-2 text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                          isAlreadySelected
+                            ? "bg-emerald-50/70 dark:bg-emerald-950/30"
+                            : isHighlighted
+                            ? "bg-blue-50/80 dark:bg-blue-950/40"
+                            : "hover:bg-slate-50 dark:hover:bg-slate-800/70"
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 text-xs sm:text-sm">
+                            <span className="font-mono font-bold text-blue-700 dark:text-blue-400 shrink-0">
+                              {t.id}
+                            </span>
+                            <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                              {t.n}
+                            </span>
+                            {t.isStudentTeacher && (
+                              <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 shrink-0">
+                                นศ.ฝึกสอน
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5 tabular-nums">
+                            {t.pdfGroup}
+                            {dayIdx >= 0 && (
+                              <>
+                                {" · "}
+                                {dayClassesCount > 0
+                                  ? `${dayClassesCount} คาบในวัน${DAYS[dayIdx]}`
+                                  : `ไม่มีคาบสอนวัน${DAYS[dayIdx]}`}
+                              </>
+                            )}
+                          </div>
+                        </div>
+                        <span
+                          className={`text-[11px] font-semibold shrink-0 flex items-center gap-1 ${
+                            isAlreadySelected
+                              ? "text-emerald-700 dark:text-emerald-400"
+                              : "text-blue-700 dark:text-blue-400"
+                          }`}
+                        >
+                          {isAlreadySelected ? (
+                            <>
+                              <Check className="w-3.5 h-3.5" />
+                              <span>เลือกแล้ว</span>
+                            </>
+                          ) : cleanAbsentIds.length === 0 ? (
+                            <span>เลือก</span>
+                          ) : (
+                            <span>+ เพิ่ม</span>
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
             )}
           </div>
 
           <select
             id="ta"
+            aria-label="เลือกครูผู้สอนตามกลุ่มสาระ"
             value={primaryTeacherId}
             onChange={(e) => onChangePrimaryTeacherId(e.target.value)}
             className="w-full max-w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
           >
-            <option value="">— เลือกครูผู้สอน —</option>
+            <option value="">— หรือเลือกจากรายชื่อตามกลุ่มสาระ —</option>
             {DEPARTMENT_GROUPS.map((group) => {
               const groupTeachers = regularTeachers.filter((t) => t.g === group);
               if (groupTeachers.length === 0) return null;
@@ -647,67 +869,67 @@ export const SubstitutePlanner: React.FC<SubstitutePlannerProps> = ({
                           · {tClasses.length} คาบ{selectedAbsentTeachers.length > 1 ? ` · ${tReason}` : ""}
                         </span>
                       </button>
-                      {selectedAbsentTeachers.length > 1 && (
-                        <button
-                          type="button"
-                          title={`นำ ${t.n} ออก`}
-                          onClick={() => onRemoveAbsentTeacher(String(t.id))}
-                          className="p-0.5 rounded hover:bg-red-100 dark:hover:bg-red-950 text-red-500 cursor-pointer"
-                        >
-                          <X className="w-3 h-3" />
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        title={`นำ ${t.n} ออก`}
+                        onClick={() => onRemoveAbsentTeacher(String(t.id))}
+                        className="p-0.5 rounded hover:bg-red-100 dark:hover:bg-red-950 text-red-500 cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
                     </span>
                   );
                 })}
               </div>
             )}
 
-            <div className="flex items-center gap-2">
-              <UserPlus className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
-              <select
-                id="add-teacher-select"
-                aria-label="เลือกครูที่ลาเพิ่มเติมในตารางเดียวกัน"
-                value=""
-                onChange={(e) => {
-                  if (e.target.value) {
-                    onAddAbsentTeacher(e.target.value);
-                    setAddingTeacherPickerOpen(true);
-                  }
-                }}
-                className="w-full px-2.5 py-1.5 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-900 text-slate-700 dark:text-slate-200 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-              >
-                <option value="">
-                  + เพิ่มครูที่ลาเพิ่มเติมในใบเดียวกัน...
-                </option>
-                {DEPARTMENT_GROUPS.map((group) => {
-                  const groupTeachers = availableTeachersToAdd.filter(
-                    (t) => !t.isStudentTeacher && t.g === group
-                  );
-                  if (groupTeachers.length === 0) return null;
-                  return (
-                    <optgroup key={group} label={`กลุ่มสาระ/งาน: ${group}`}>
-                      {groupTeachers.map((t) => (
-                        <option key={t.id} value={String(t.id)}>
-                          {t.id} {t.n} ({t.pdfGroup})
-                        </option>
-                      ))}
+            {selectedAbsentTeachers.length > 0 && (
+              <div className="flex items-center gap-2">
+                <UserPlus className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                <select
+                  id="add-teacher-select"
+                  aria-label="เลือกครูที่ลาเพิ่มเติมในตารางเดียวกัน"
+                  value=""
+                  onChange={(e) => {
+                    if (e.target.value) {
+                      onAddAbsentTeacher(e.target.value);
+                      setAddingTeacherPickerOpen(true);
+                    }
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-900 text-slate-700 dark:text-slate-200 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                >
+                  <option value="">
+                    + เพิ่มครูที่ลาเพิ่มเติมในใบเดียวกัน...
+                  </option>
+                  {DEPARTMENT_GROUPS.map((group) => {
+                    const groupTeachers = availableTeachersToAdd.filter(
+                      (t) => !t.isStudentTeacher && t.g === group
+                    );
+                    if (groupTeachers.length === 0) return null;
+                    return (
+                      <optgroup key={group} label={`กลุ่มสาระ/งาน: ${group}`}>
+                        {groupTeachers.map((t) => (
+                          <option key={t.id} value={String(t.id)}>
+                            {t.id} {t.n} ({t.pdfGroup})
+                          </option>
+                        ))}
+                      </optgroup>
+                    );
+                  })}
+                  {availableTeachersToAdd.some((t) => t.isStudentTeacher) && (
+                    <optgroup label="นักศึกษาฝึกสอน">
+                      {availableTeachersToAdd
+                        .filter((t) => t.isStudentTeacher)
+                        .map((t) => (
+                          <option key={t.id} value={String(t.id)}>
+                            {t.id} {t.n} (นศ.ฝึกสอน · {t.pdfGroup})
+                          </option>
+                        ))}
                     </optgroup>
-                  );
-                })}
-                {availableTeachersToAdd.some((t) => t.isStudentTeacher) && (
-                  <optgroup label="นักศึกษาฝึกสอน">
-                    {availableTeachersToAdd
-                      .filter((t) => t.isStudentTeacher)
-                      .map((t) => (
-                        <option key={t.id} value={String(t.id)}>
-                          {t.id} {t.n} (นศ.ฝึกสอน · {t.pdfGroup})
-                        </option>
-                      ))}
-                  </optgroup>
-                )}
-              </select>
-            </div>
+                  )}
+                </select>
+              </div>
+            )}
           </div>
         </div>
 
@@ -1110,9 +1332,14 @@ export const SubstitutePlanner: React.FC<SubstitutePlannerProps> = ({
           </div>
 
           {selectedAbsentTeachers.length === 0 ? (
-            <p className="text-slate-500 dark:text-slate-400 text-sm">
-              กรุณาเลือกครูที่ลาในขั้นตอนที่ 1
-            </p>
+            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-dashed border-slate-300 dark:border-slate-700 text-xs sm:text-sm text-slate-600 dark:text-slate-300 space-y-1">
+              <p className="font-semibold text-slate-800 dark:text-slate-100">
+                หน้าว่างสำหรับ{selectedDate ? `วันที่ ${formatThaiDate(selectedDate)}` : "วันนี้"}
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                พิมพ์ค้นหาชื่อครูในขั้นตอนที่ 1 หรือเลือกจากรายชื่อตามกลุ่มสาระ เพื่อเริ่มจัดสอนแทน
+              </p>
+            </div>
           ) : !selectedDate ? (
             <p className="text-slate-500 dark:text-slate-400 text-sm">
               กรุณาเลือกวันที่ต้องการจัดสอนแทน
@@ -1746,10 +1973,14 @@ export const SubstitutePlanner: React.FC<SubstitutePlannerProps> = ({
                   />
                 </div>
                 <p className="text-lg sm:text-xl font-semibold text-slate-800 max-w-md text-balance">
-                  เลือกครูและวันที่ที่มีคาบสอน เพื่อแสดงแบบบันทึกการจัดสอนแทน
+                  {selectedAbsentTeachers.length === 0
+                    ? "หน้าว่างพร้อมจัดสอนแทน"
+                    : "เลือกครูและวันที่ที่มีคาบสอน เพื่อแสดงแบบบันทึกการจัดสอนแทน"}
                 </p>
-                <p className="text-sm mt-2 text-slate-500">
-                  โรงเรียนวรคุณอุปถัมภ์ · {formatThaiMonthYearHeader(selectedDate)}
+                <p className="text-sm mt-2 text-slate-500 max-w-md">
+                  {selectedAbsentTeachers.length === 0
+                    ? `วันที่ ${formatThaiDate(selectedDate)} · พิมพ์ค้นหาชื่อครูหรือเลือกครูที่ลาในขั้นตอนที่ 1 ด้านซ้าย`
+                    : `โรงเรียนวรคุณอุปถัมภ์ · ${formatThaiMonthYearHeader(selectedDate)}`}
                 </p>
               </div>
             ) : (

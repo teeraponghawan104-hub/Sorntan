@@ -350,7 +350,7 @@ export const DatabaseManagerView: React.FC<DatabaseManagerViewProps> = ({
       await onResetDefaultTeachers();
       setConfirmReset(false);
       setStatusBanner({
-        text: "กู้คืนข้อมูลครูและนักศึกษาฝึกสอนทั้ง 31 ท่านจาก PDF และซิงก์อัตโนมัติเรียบร้อยแล้ว",
+        text: "กู้คืนข้อมูลครูและนักศึกษาฝึกสอนทั้ง 29 ท่านจาก PDF และซิงก์อัตโนมัติเรียบร้อยแล้ว",
         type: "ok",
       });
     } catch (err: unknown) {
@@ -1193,10 +1193,10 @@ export const DatabaseManagerView: React.FC<DatabaseManagerViewProps> = ({
             <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
             <div>
               <h3 className="text-sm font-bold text-amber-950 dark:text-amber-200">
-                ยืนยันการกู้คืนข้อมูลเริ่มต้นจาก PDF ทั้ง 31 ท่าน?
+                ยืนยันการกู้คืนข้อมูลเริ่มต้นจาก PDF ทั้ง 29 ท่าน?
               </h3>
               <p className="text-xs text-amber-800 dark:text-amber-300 mt-0.5">
-                ข้อมูลครูประจำการ 27 ท่าน และนักศึกษาฝึกสอน 4 ท่าน จะถูกรีเซ็ตกลับเป็นตารางสอนต้นฉบับจากไฟล์ PDF
+                ข้อมูลครูประจำการ 25 ท่าน และนักศึกษาฝึกสอน 4 ท่าน จะถูกรีเซ็ตกลับเป็นตารางสอนต้นฉบับจากไฟล์ PDF ล่าสุด
               </p>
             </div>
           </div>
@@ -1400,22 +1400,6 @@ export const DatabaseManagerView: React.FC<DatabaseManagerViewProps> = ({
                       <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
                         {t.pdfGroup}
                       </span>
-                    )}
-                    {t.id === 302 && (
-                      <>
-                        <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
-                        <span className="text-xs font-medium text-amber-700 dark:text-amber-400">
-                          ย้ายไป รร.อื่น (โอนคาบให้ 305 ครูศักดิ์ชัย ทั้งหมด)
-                        </span>
-                      </>
-                    )}
-                    {t.id === 305 && (
-                      <>
-                        <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
-                        <span className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
-                          รับโอนคาบชีววิทยาจาก 302 ครูรณสิทธิ์
-                        </span>
-                      </>
                     )}
                   </div>
                   <div className="text-xs text-slate-500 dark:text-slate-400 mt-1 tabular-nums">

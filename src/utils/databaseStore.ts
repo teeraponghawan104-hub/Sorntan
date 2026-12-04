@@ -24,9 +24,9 @@ import {
 } from "./exportDoc";
 import { OperationType, db, handleFirestoreError } from "../firebase";
 
-const LOCAL_TEACHERS_KEY = "worakhun_teachers_db_v4";
+const LOCAL_TEACHERS_KEY = "worakhun_teachers_db_v5";
 const LOCAL_RECORDS_KEY = "worakhun_sub_records_db_v2";
-const LOCAL_PLANNER_STATE_KEY = "worakhun_live_planner_v4";
+const LOCAL_PLANNER_STATE_KEY = "worakhun_live_planner_v5";
 const LOCAL_SUBJECT_MAPPINGS_KEY = "worakhun_subject_mappings_v2";
 const LOCAL_ACADEMIC_SETTINGS_KEY = "worakhun_academic_settings_v1";
 
@@ -34,6 +34,8 @@ export const SHARED_OWNER_ID = "worakhun_shared";
 export const LIVE_WORKSPACE_DOC_ID = "live_workspace";
 export const SUBJECT_MAPPINGS_DOC_ID = "custom";
 export const ACADEMIC_SETTINGS_DOC_ID = "academic_settings";
+export const TIMETABLE_SEED_VERSION_DOC_ID = "timetable_seed_version";
+export const CURRENT_TIMETABLE_SEED_VERSION = "2569_t2_pdf_v5";
 
 export interface AcademicSettings {
   academicYear: string;      // เช่น "2569", "2570"
@@ -86,8 +88,12 @@ export function encodeAssignments(
   teacherReasons?: Record<string, string>
 ): string {
   const parts: string[] = [];
-  if (absentTeacherIds && absentTeacherIds.length > 0) {
-    parts.push(`_t:${absentTeacherIds.join("+")}`);
+  if (Array.isArray(absentTeacherIds)) {
+    if (absentTeacherIds.length > 0) {
+      parts.push(`_t:${absentTeacherIds.join("+")}`);
+    } else {
+      parts.push("_t:EMPTY");
+    }
   }
   if (clientWriteId) {
     parts.push(`_c:${clientWriteId.replace(/[,:|]/g, "")}`);
@@ -126,7 +132,8 @@ export function decodeAssignments(assignmentsJson: string): {
     const cleanKey = k.trim();
     const cleanVal = v.trim();
     if (cleanKey === "_t") {
-      absentTeacherIds = cleanVal.split("+").filter(Boolean);
+      absentTeacherIds =
+        cleanVal === "EMPTY" ? [] : cleanVal.split("+").filter(Boolean);
     } else if (cleanKey === "_c") {
       clientWriteId = cleanVal;
     } else if (cleanKey.startsWith("_r_")) {
@@ -531,19 +538,22 @@ export async function saveLiveWorkspaceToCloud(
 ): Promise<void> {
   saveLocalPlannerState(state);
 
-  const absentTeacherId = Math.max(
-    1,
-    Math.min(
-      99999,
-      Math.round(Number(headerInfo?.id || state.absentTeacherIds[0] || 102))
-    )
-  );
-  const absentTeacherName = (headerInfo?.n || `ครูรหัส ${absentTeacherId}`)
-    .trim()
-    .slice(0, 300) || "-";
-  const absentTeacherGroup = (headerInfo?.pdfGroup || "ภาษาไทย")
-    .trim()
-    .slice(0, 150) || "-";
+  const isBlankWorkspace = state.absentTeacherIds.length === 0;
+  const absentTeacherId = isBlankWorkspace
+    ? 1
+    : Math.max(
+        1,
+        Math.min(
+          99999,
+          Math.round(Number(headerInfo?.id || state.absentTeacherIds[0] || 1))
+        )
+      );
+  const absentTeacherName = isBlankWorkspace
+    ? "-"
+    : (headerInfo?.n || `ครูรหัส ${absentTeacherId}`).trim().slice(0, 300) || "-";
+  const absentTeacherGroup = isBlankWorkspace
+    ? "-"
+    : (headerInfo?.pdfGroup || "-").trim().slice(0, 150) || "-";
   const selectedDate = (state.selectedDate || "2026-11-02").trim().slice(0, 20);
   const reason = (state.reason || "ไปราชการ").trim().slice(0, 200) || "ไปราชการ";
   const studentTeacherName = (state.studentTeacherName || "").trim().slice(0, 120);
@@ -816,4 +826,59 @@ export async function saveAcademicSettingsToCloud(
 
   return clean;
 }
+
+/**
+ * ตรวจสอบและอัปเดตฐานข้อมูลตารางสอนบน Cloud Firestore ให้ตรงกับ PDF ฉบับล่าสุดเพียงครั้งเดียว
+ * (ลบ 302 ครูรณสิทธิ์ ประดับศรี และ 401 ครูมยุรา สอนภักดี ออกจากฐานข้อมูลกลาง และอัปเดตตารางสอนทั้ง 29 ท่าน)
+ * โดยหลังอัปเดตแล้วจะบันทึกเวอร์ชันไว้เพื่อไม่เขียนทับการแก้ไขเพิ่มเติมของผู้ใช้ในอนาคต
+ */
+export async function ensureLatestTimetablesMigratedInCloud(): Promise<boolean> {
+  const path = `subject_mappings/${TIMETABLE_SEED_VERSION_DOC_ID}`;
+  const docRef = doc(db, "subject_mappings", TIMETABLE_SEED_VERSION_DOC_ID);
+  try {
+    const snap = await getDoc(docRef);
+    if (snap.exists()) {
+      const rawJson = String(snap.data()?.mappingsJson || "{}");
+      try {
+        const parsed = JSON.parse(rawJson);
+        if (parsed?.version === CURRENT_TIMETABLE_SEED_VERSION) {
+          return false;
+        }
+      } catch {
+        // Proceed with migration if marker JSON is malformed
+      }
+    }
+
+    await syncAllTeachersToCloud(INITIAL_TEACHERS);
+
+    const payloadJson = JSON.stringify({
+      version: CURRENT_TIMETABLE_SEED_VERSION,
+      teacherCount: INITIAL_TEACHERS.length,
+    });
+
+    await enqueueCloudWrite(async () => {
+      const latestSnap = await getDoc(docRef);
+      if (latestSnap.exists()) {
+        await updateDoc(docRef, {
+          mappingsJson: payloadJson,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(docRef, {
+          recordId: TIMETABLE_SEED_VERSION_DOC_ID,
+          mappingsJson: payloadJson,
+          ownerId: SHARED_OWNER_ID,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
+
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+    return false;
+  }
+}
+
 

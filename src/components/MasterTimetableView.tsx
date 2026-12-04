@@ -413,16 +413,6 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
                         · นักศึกษาฝึกสอน
                       </span>
                     )}
-                    {teacher.id === 302 && (
-                      <span className="text-xs font-semibold text-amber-700 dark:text-amber-300">
-                        · ย้ายไป รร.อื่น (โอนคาบให้ 305 ครูศักดิ์ชัย)
-                      </span>
-                    )}
-                    {teacher.id === 305 && (
-                      <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                        · รวมคาบสอนจาก 302 ครูรณสิทธิ์ แล้ว
-                      </span>
-                    )}
                   </div>
                   <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
                     กลุ่ม/ฝ่าย/งาน {teacher.pdfGroup} · {semesterLabel} {academicSettings.academicYear} · รวม{" "}
@@ -447,11 +437,7 @@ export const MasterTimetableView: React.FC<MasterTimetableViewProps> = ({
                     className="flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <UserCheck className="w-3.5 h-3.5 shrink-0" />
-                    <span>
-                      {teacher.id === 302
-                        ? "จัดสอนแทน (ไปที่ 305)"
-                        : "จัดสอนแทนครูท่านนี้"}
-                    </span>
+                    <span>จัดสอนแทนครูท่านนี้</span>
                   </button>
                 </div>
               </div>

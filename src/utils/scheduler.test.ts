@@ -37,10 +37,12 @@ import {
   formatTeacherGradesSummary,
 } from "./scheduler";
 
-test("all 31 teachers (27 regular + 4 student teachers) from the 16-page PDF are loaded with 5x7 schedules", () => {
-  assert.equal(TEACHERS.length, 31);
-  assert.equal(REGULAR_TEACHERS.length, 27);
+test("all 29 teachers (25 regular + 4 student teachers) from the updated 16-page PDF are loaded with 5x7 schedules and 302/401 removed", () => {
+  assert.equal(TEACHERS.length, 29);
+  assert.equal(REGULAR_TEACHERS.length, 25);
   assert.equal(STUDENT_TEACHERS.length, 4);
+  assert.equal(TEACHERS.some((t) => t.id === 302), false);
+  assert.equal(TEACHERS.some((t) => t.id === 401), false);
   assert.deepEqual(
     STUDENT_TEACHERS.map((t) => t.id),
     [205, 307, 308, 604]
@@ -134,7 +136,7 @@ test("autoAssignSubstitutes and getCandidateTeachers prioritize same grade level
   assert.equal(rows.length, 3);
   assert.equal(rows[0].n, "ครูเมธาวี สายสิน");
   assert.equal(rows[1].n, "ครูสถิตย์ กาทอง");
-  assert.equal(rows[2].n, "ครูนิติพงษ์ เหลาทอง");
+  assert.equal(rows[2].n, "ครูนิติพงษ์ หลาวทอง");
 });
 
 test("getCandidateTeachers excludes teachers in Tuesday Period 5 department head meeting", () => {
@@ -163,15 +165,15 @@ test("setRuntimeTeachers dynamically adds and removes teachers and prioritizes s
   };
 
   setRuntimeTeachers([...INITIAL_TEACHERS, newTeacher]);
-  assert.equal(TEACHERS.length, 32);
+  assert.equal(TEACHERS.length, 30);
 
   // Now on Monday Period 2 (ท32102 5/1), 104 teaches 5/1 (Grade 5) AND is in ภาษาไทย, so 104 is Tier 1!
   const asg = autoAssignSubstitutes(102, "2026-11-02");
   assert.equal(asg[1], "t104");
 
-  // Restore back to 31 initial teachers
+  // Restore back to 29 initial teachers
   setRuntimeTeachers(INITIAL_TEACHERS);
-  assert.equal(TEACHERS.length, 31);
+  assert.equal(TEACHERS.length, 29);
 });
 
 test("grade level and classroom helpers accurately extract and match taught grades and rooms", () => {
@@ -351,38 +353,62 @@ test("School administrators (100 ผอ., 101 รอง ผอ., 202 ผู้�
   }
 });
 
-test("Teacher 302 (ครูรณสิทธิ์ ประดับศรี) is strictly exempt from needing substitutes and excluded from going to substitute", () => {
-  const t302 = TEACHERS.find((t) => t.id === 302);
-  assert.ok(t302);
-  assert.equal(t302.n, "ครูรณสิทธิ์ ประดับศรี");
-  assert.equal(t302.pdfGroup, "ชีววิทยา");
+test("Removed teachers 302 (ครูรณสิทธิ์ ประดับศรี) and 401 (ครูมยุรา สอนภักดี) are removed from the roster and strictly excluded from substitute assignment", () => {
+  assert.equal(TEACHERS.find((t) => t.id === 302), undefined);
+  assert.equal(TEACHERS.find((t) => t.id === 401), undefined);
+  assert.equal(INITIAL_TEACHERS.find((t) => t.id === 302), undefined);
+  assert.equal(INITIAL_TEACHERS.find((t) => t.id === 401), undefined);
 
-  // 1. isTeacherExemptFromNeedingSubstitute
+  // 1. isTeacherExemptFromNeedingSubstitute & isExcludedFromSubstituting
   assert.equal(isTeacherExemptFromNeedingSubstitute(302), true);
   assert.equal(isTeacherExemptFromNeedingSubstitute("302"), true);
-  assert.equal(isTeacherExemptFromNeedingSubstitute(t302), true);
+  assert.equal(isTeacherExemptFromNeedingSubstitute(401), true);
+  assert.equal(isTeacherExemptFromNeedingSubstitute("401"), true);
   assert.equal(isTeacherExemptFromNeedingSubstitute(102), false);
 
-  // 2. isExcludedFromSubstituting
-  assert.equal(isExcludedFromSubstituting(t302), true);
+  assert.equal(
+    isExcludedFromSubstituting({
+      id: 302,
+      n: "ครูรณสิทธิ์ ประดับศรี",
+      g: "วิทยาศาสตร์",
+      pdfGroup: "ชีววิทยา",
+      r: "ห้องชีวะ",
+      totalHours: 0,
+      coursesSummary: [],
+      otherSummary: "",
+      s: "",
+    }),
+    true
+  );
+  assert.equal(
+    isExcludedFromSubstituting({
+      id: 401,
+      n: "ครูมยุรา สอนภักดี",
+      g: "สังคมศึกษา",
+      pdfGroup: "สังคมศึกษา",
+      r: "-",
+      totalHours: 0,
+      coursesSummary: [],
+      otherSummary: "",
+      s: "",
+    }),
+    true
+  );
 
-  // 3. getTeacherClasses for 302 must always return []
-  const monClasses = getTeacherClasses(302, "2026-11-02");
-  assert.deepEqual(monClasses, []);
-  const wedClasses = getTeacherClasses(302, "2026-11-04");
-  assert.deepEqual(wedClasses, []);
+  // 2. getTeacherClasses & autoAssignSubstitutes for 302 and 401 return empty
+  assert.deepEqual(getTeacherClasses(302, "2026-11-02"), []);
+  assert.deepEqual(getTeacherClasses(401, "2026-11-02"), []);
+  assert.deepEqual(autoAssignSubstitutes(302, "2026-11-02"), {});
+  assert.deepEqual(autoAssignSubstitutes(401, "2026-11-02"), {});
 
-  // 4. getCombinedTeacherClasses with 302 filters 302 out
-  const combined = getCombinedTeacherClasses([302, 102], "2026-11-03");
+  // 3. getCombinedTeacherClasses filters 302 and 401 out
+  const combined = getCombinedTeacherClasses([302, 401, 102], "2026-11-03");
   for (const slot of combined) {
     assert.notEqual(slot.absentTeacherId, 302);
+    assert.notEqual(slot.absentTeacherId, 401);
   }
 
-  // 5. autoAssignSubstitutes for 302 returns empty
-  const asg302 = autoAssignSubstitutes(302, "2026-11-02");
-  assert.deepEqual(asg302, {});
-
-  // 6. Across all 5 weekdays and all 7 periods, 302 is NEVER in getCandidateTeachers
+  // 4. Across all 5 weekdays and all 7 periods, neither 302 nor 401 is ever a substitute candidate
   const testDates = [
     "2026-11-02",
     "2026-11-03",
@@ -392,21 +418,14 @@ test("Teacher 302 (ครูรณสิทธิ์ ประดับศรี
   ];
   for (const date of testDates) {
     for (let p = 0; p < 7; p++) {
-      const candidates = getCandidateTeachers(102, date, p);
-      const candIds = candidates.map((c) => c.id);
-      assert.equal(
-        candIds.includes(302),
-        false,
-        `Teacher 302 must not be a substitute candidate on ${date} period ${p}`
-      );
+      const candIds = getCandidateTeachers(102, date, p).map((c) => c.id);
+      assert.equal(candIds.includes(302), false);
+      assert.equal(candIds.includes(401), false);
     }
-  }
-
-  // 7. autoAssignCombinedSubstitutes never assigns 302 to any class
-  for (const date of testDates) {
     const asg = autoAssignCombinedSubstitutes([102, 103], date);
     for (const val of Object.values(asg)) {
       assert.notEqual(val, "t302");
+      assert.notEqual(val, "t401");
     }
   }
 });
@@ -450,68 +469,56 @@ test("chunkSubstituteRows keeps <= 7 rows on a single page and cleanly paginates
   assert.equal(pages18[1].length, 4);
 });
 
-test("Teacher 305 (ครูศักดิ์ชัย แสงมาศ) holds ONLY the 13 transferred periods from 302 (ครูรณสิทธิ์ ประดับศรี) with old regular classes cut out", () => {
-  const t305 = TEACHERS.find((t) => t.id === 305);
-  assert.ok(t305);
-  assert.equal(t305.n, "ครูศักดิ์ชัย แสงมาศ");
-  assert.equal(t305.r, "ห้องชีวะ");
-  assert.equal(t305.totalHours, 20);
+test("Updated 16-page PDF timetables match exact cells for 202, 304, 305, 306, 307, 308, 402, 403, 601, 603, 702, 801, and 802", () => {
+  const byId = (id: number) => TEACHERS.find((t) => t.id === id)!;
 
-  // Monday (2026-11-02): ONLY P3 ว31242 4/1, P4 ว31242 4/1, P5 ว33246 6/1 (old P1, P2, P6 classes cut out)
-  const mon305 = getTeacherClasses(305, "2026-11-02");
-  assert.equal(mon305.length, 3);
-  assert.deepEqual(
-    mon305.map((c) => `${c.p + 1}:${c.code}:${c.cls}:${c.room}`),
-    [
-      "3:ว31242:4/1:ห้องชีวะ",
-      "4:ว31242:4/1:ห้องชีวะ",
-      "5:ว33246:6/1:ห้องชีวะ",
-    ]
-  );
+  // 202: Mon P1 ค33204 6/2, Mon P4 empty
+  assert.equal(byId(202).d![0][0], "ค33204 6/2");
+  assert.equal(byId(202).d![0][3], "");
 
-  // Verify 305 is NOT in candidate teachers during the 13 transferred biology periods
-  const busySlots: [string, number][] = [
-    ["2026-11-02", 2], // Mon P3
-    ["2026-11-02", 3], // Mon P4
-    ["2026-11-02", 4], // Mon P5
-    ["2026-11-03", 0], // Tue P1
-    ["2026-11-03", 1], // Tue P2
-    ["2026-11-03", 4], // Tue P5
-    ["2026-11-04", 2], // Wed P3
-    ["2026-11-04", 3], // Wed P4
-    ["2026-11-05", 2], // Thu P3
-    ["2026-11-05", 3], // Thu P4
-    ["2026-11-05", 4], // Thu P5
-    ["2026-11-06", 0], // Fri P1
-    ["2026-11-06", 1], // Fri P2
-  ];
+  // Exact Thai name spellings from PDF
+  assert.equal(byId(304).n, "ครูนิติพงษ์ หลาวทอง");
+  assert.equal(byId(306).n, "ครูนัฐปกร ขุนพันธ์");
+  assert.equal(byId(702).n, "ครูจตุพร พันธ์เพ็ด");
+  assert.equal(byId(801).n, "ครูฐิติรัตน์ สมศรี");
 
-  for (const [dateStr, pIdx] of busySlots) {
-    const cands = getCandidateTeachers(303, dateStr, pIdx).map((c) => c.id);
-    assert.equal(
-      cands.includes(305),
-      false,
-      `305 must NOT be free on ${dateStr} period ${pIdx + 1}`
-    );
-  }
+  // 305: Page 7 (room 121, totalHours 23, Mon P1-P3 & P6)
+  const t305 = byId(305);
+  assert.equal(t305.r, "121");
+  assert.equal(t305.totalHours, 23);
+  assert.equal(t305.d![0][0], "ว23102 3/1");
+  assert.equal(t305.d![0][1], "ว21102 1/2");
+  assert.equal(t305.d![0][2], "ว22102 2/2");
+  assert.equal(t305.d![0][5], "ว22102 2/1");
 
-  // Verify 305 IS free during his former regular class slots (e.g. Mon P1, Mon P2, Mon P6, Tue P3, Tue P4, Tue P6)
-  const freeSlots: [string, number][] = [
-    ["2026-11-02", 0], // Mon P1
-    ["2026-11-02", 1], // Mon P2
-    ["2026-11-02", 5], // Mon P6
-    ["2026-11-03", 2], // Tue P3
-    ["2026-11-03", 3], // Tue P4
-    ["2026-11-03", 5], // Tue P6
-  ];
-  for (const [dateStr, pIdx] of freeSlots) {
-    const cands = getCandidateTeachers(303, dateStr, pIdx).map((c) => c.id);
-    assert.equal(
-      cands.includes(305),
-      true,
-      `305 SHOULD be free on ${dateStr} period ${pIdx + 1} now that old regular classes are cut`
-    );
-  }
+  // 307 & 308 student teachers (Pages 8 & 9)
+  assert.equal(byId(307).totalHours, 15);
+  assert.equal(byId(307).d![0][0], "ว23102 3/1@ห้อง121");
+  assert.equal(byId(307).d![4][4], "ว21102 1/2@131");
+  assert.equal(byId(308).totalHours, 14);
+  assert.equal(byId(308).d![1][2], "ว23102 3/2@ห้อง121");
+  assert.equal(byId(308).d![4][3], "ว22102 2/1@ห้อง121");
+
+  // 402 & 403 Social Studies (Page 10)
+  assert.equal(byId(402).totalHours, 26);
+  assert.equal(byId(402).d![0][4], "ส31103 4/1");
+  assert.equal(byId(402).d![1][4], "ส32103 5/1");
+  assert.equal(byId(403).totalHours, 29);
+  assert.equal(byId(403).d![0][0], "ส21102 1/1");
+  assert.equal(byId(403).d![1][5], "ส33102 6/2");
+
+  // 601 & 603 Art/Music (Pages 12 & 13)
+  assert.equal(byId(601).totalHours, 25);
+  assert.equal(byId(601).d![0][2], "ส32104 5/1");
+  assert.equal(byId(601).d![4][2], "ส32104 5/2");
+  assert.equal(byId(603).d![1][0], "");
+  assert.equal(byId(603).d![1][2], "ศ21102 1/2");
+  assert.equal(byId(603).d![3][5], "ศ21102 1/1");
+
+  // 802 Foreign Languages (Page 15)
+  assert.equal(byId(802).totalHours, 28);
+  assert.equal(byId(802).d![3][5], "อ32102 5/2");
+  assert.equal(byId(802).d![4][5], "อ32102 5/2");
 });
 
 test("System-wide integrity: all course codes resolve to valid Thai subject names and auto-assignment across all 5 weekdays has zero conflicts", () => {
@@ -611,7 +618,6 @@ test("Continuous period (คาบต่อเนื่อง) priority: when a 
   const cands301TueP4 = getCandidateTeachers(301, "2026-11-03", 3);
   assert.equal(cands301TueP4[0].id, 201, "201 (Math teacher from P3 in 5/1) must be ranked #1 for 301 (Science P4 in 5/1)");
   const asg301Tue = autoAssignSubstitutes(301, "2026-11-03");
-  assert.equal(asg301Tue[2], "t305"); // P3 (4/1): 305 taught ว31102 4/1 in P2 and is free in P3 -> continuous period!
   assert.equal(asg301Tue[3], "t201"); // P4 (5/1): 201 taught ค32102 5/1 in P3 and is free in P4 -> continuous period!
 
   // Case 2: Friday (2026-11-06) Period 3 -> Period 4 in class 5/1
@@ -637,13 +643,13 @@ test("Word (.docx) export generates quickly, produces a compact file (< 200 KB),
   const JSZip = (await import("jszip")).default;
   const { generateDocxBlob } = await import("./exportDoc");
 
-  const t308 = TEACHERS.find((t) => t.id === 308)!;
-  const dateStr = "2026-11-04";
-  const asg = autoAssignCombinedSubstitutes([308], dateStr);
-  const rows = buildCombinedDocumentRows([308], dateStr, asg, "");
+  const t301 = TEACHERS.find((t) => t.id === 301)!;
+  const dateStr = "2026-11-02";
+  const asg = autoAssignCombinedSubstitutes([301], dateStr);
+  const rows = buildCombinedDocumentRows([301], dateStr, asg, "");
 
   const startMs = Date.now();
-  const blob = await generateDocxBlob(t308, dateStr, "ไปราชการ", rows);
+  const blob = await generateDocxBlob(t301, dateStr, "ไปราชการ", rows);
   const elapsedMs = Date.now() - startMs;
 
   assert.ok(elapsedMs < 500, `Word generation should be fast (< 500ms), took ${elapsedMs}ms`);
@@ -691,11 +697,11 @@ test("Word (.docx) export generates quickly, produces a compact file (< 200 KB),
     }
   });
 
-  // Verify long subject "วิทยาศาสตร์ชีวภาพ" has auto-fitted font size (< 32 half-points)
-  assert.ok(docXml.includes("วิทยาศาสตร์ชีวภาพ"));
-  const bioCellMatch = docXml.match(/<w:rPr>[^<]*<w:rFonts[^>]*\/>(?:<w:b\/><w:bCs\/>)?<w:sz w:val="(\d+)"\/><w:szCs w:val="\d+"\/><\/w:rPr><w:t[^>]*>วิทยาศาสตร์ชีวภาพ<\/w:t>/);
-  assert.ok(bioCellMatch, "Must find run for วิทยาศาสตร์ชีวภาพ");
-  assert.ok(Number(bioCellMatch[1]) < 32, `Long subject font size must auto-fit (< 32), got ${bioCellMatch[1]}`);
+  // Verify long subject "วิทยาศาสตร์กายภาพ" has auto-fitted font size (< 32 half-points)
+  assert.ok(docXml.includes("วิทยาศาสตร์กายภาพ"));
+  const physCellMatch = docXml.match(/<w:rPr>[^<]*<w:rFonts[^>]*\/>(?:<w:b\/><w:bCs\/>)?<w:sz w:val="(\d+)"\/><w:szCs w:val="\d+"\/><\/w:rPr><w:t[^>]*>วิทยาศาสตร์กายภาพ<\/w:t>/);
+  assert.ok(physCellMatch, "Must find run for วิทยาศาสตร์กายภาพ");
+  assert.ok(Number(physCellMatch[1]) < 32, `Long subject font size must auto-fit (< 32), got ${physCellMatch[1]}`);
 });
 
 test("adjustDateToAcademicYear shifts date to target Buddhist Era year and ensures a valid Mon-Fri weekday", async () => {
@@ -757,19 +763,19 @@ test("Bulk subject & course code tools: parseBulkSubjectLines, exportSubjectsToC
 
   // 3. Test renaming course codes in teachers' timetables
   const { updatedTeachers, replacedSlotCount, affectedTeachersCount } =
-    renameCourseCodesInTeachers(INITIAL_TEACHERS, { ว31242: "ว31241" });
-  assert.ok(replacedSlotCount >= 3);
-  assert.equal(affectedTeachersCount, 2); // Teacher 305 (grid + coursesSummary) and Teacher 302 (coursesSummary)
+    renameCourseCodesInTeachers(INITIAL_TEACHERS, { ว23102: "ว23101" });
+  assert.ok(replacedSlotCount >= 6);
+  assert.equal(affectedTeachersCount, 3); // 305 + ST 307 + ST 308
   const updated305 = updatedTeachers.find((t) => t.id === 305);
-  assert.ok(updated305?.s.includes("ว31241 4/1"));
-  assert.ok(updated305?.coursesSummary.some((c) => c.includes("ว31241")));
-  assert.ok(!updated305?.s.includes("ว31242"));
+  assert.ok(updated305?.s.includes("ว23101 3/1"));
+  assert.ok(updated305?.coursesSummary.some((c) => c.includes("ว23101")));
+  assert.ok(!updated305?.s.includes("ว23102"));
 
   // 4. Test automatic Semester 2 -> Semester 1 course code shifter
   const shiftToSem1 = buildSemesterCourseCodeShiftMap(INITIAL_TEACHERS, "1");
   assert.equal(shiftToSem1["ท22102"], "ท22101");
   assert.equal(shiftToSem1["ค31102"], "ค31101");
-  assert.equal(shiftToSem1["ว31242"], "ว31241");
+  assert.equal(shiftToSem1["ว23102"], "ว23101");
   assert.ok(Object.keys(shiftToSem1).length >= 30);
 });
 
@@ -928,20 +934,22 @@ test("Regular teachers' classes matching a student teacher (same course code & s
   const { getStudentTeacherCoveredClasses } = await import("./scheduler");
 
   // 1) Teacher 305 (ครูศักดิ์ชัย แสงมาศ) on Tuesday (2026-11-03):
-  // Raw schedule has P1 (ว31102 4/2 - taught by ST 308), P2 (ว31102 4/1 - taught by ST 307), P5 (ว33246 6/1 - taught by 305 himself)
+  // Raw schedule has P2 (ว22102 2/2 - ST 308), P3 (ว23102 3/2 - ST 308), P5 (ว23102 3/1 - ST 307)
+  // All 3 are co-taught with student teachers 307 & 308!
   const tue305Classes = getTeacherClasses(305, "2026-11-03");
-  assert.equal(tue305Classes.length, 1, "Only P5 (ว33246 6/1) should need a substitute");
-  assert.equal(tue305Classes[0].p, 4); // Period 5
-  assert.equal(tue305Classes[0].code, "ว33246");
+  assert.equal(tue305Classes.length, 0, "All 3 Tuesday classes of 305 are covered by ST 307 & 308");
 
   const tue305Covered = getStudentTeacherCoveredClasses([305], "2026-11-03");
-  assert.equal(tue305Covered.length, 2);
-  assert.equal(tue305Covered[0].code, "ว31102");
-  assert.equal(tue305Covered[0].cls, "4/2");
+  assert.equal(tue305Covered.length, 3);
+  assert.equal(tue305Covered[0].code, "ว22102");
+  assert.equal(tue305Covered[0].cls, "2/2");
   assert.equal(tue305Covered[0].studentTeacherId, 308);
-  assert.equal(tue305Covered[1].code, "ว31102");
-  assert.equal(tue305Covered[1].cls, "4/1");
-  assert.equal(tue305Covered[1].studentTeacherId, 307);
+  assert.equal(tue305Covered[1].code, "ว23102");
+  assert.equal(tue305Covered[1].cls, "3/2");
+  assert.equal(tue305Covered[1].studentTeacherId, 308);
+  assert.equal(tue305Covered[2].code, "ว23102");
+  assert.equal(tue305Covered[2].cls, "3/1");
+  assert.equal(tue305Covered[2].studentTeacherId, 307);
 
   // 2) Teacher 303 (ครูสถิตย์ กาทอง) on Monday (2026-11-02):
   // Raw schedule has P3 (ว21102 1/1 - taught by ST 307) and P6 (ว32224 5/1 - Chemistry taught by 303)
@@ -957,18 +965,19 @@ test("Regular teachers' classes matching a student teacher (same course code & s
   assert.equal(mon204Classes[0].code, "ค32202-พต");
 
   // 4) Teacher 601 (ครูปิยพงษ์ โสมาลีย์) on Friday (2026-11-06):
-  // P4 is ศ23102 5/2 (ทัศนศิลป์), whereas ST 604 has ศ32102 5/2 (ดนตรี-นาฏศิลป์) -> DIFFERENT course code & subject!
-  // So 601's Friday P4 MUST NOT be excluded!
+  // P3 is ส32104 5/2 and P4 is ศ23102 5/2 (ทัศนศิลป์), whereas ST 604 has ศ32102 5/2 (ดนตรี-นาฏศิลป์) -> DIFFERENT course code & subject!
+  // So 601's Friday classes MUST NOT be excluded!
   const fri601Classes = getTeacherClasses(601, "2026-11-06");
-  assert.equal(fri601Classes.length, 1);
-  assert.equal(fri601Classes[0].code, "ศ23102");
-  assert.equal(fri601Classes[0].cls, "5/2");
+  assert.equal(fri601Classes.length, 2);
+  assert.equal(fri601Classes[0].code, "ส32104");
+  assert.equal(fri601Classes[1].code, "ศ23102");
+  assert.equal(fri601Classes[1].cls, "5/2");
 
   // 5) When a student teacher themselves (e.g. 307 นายธีระพงษ์ หาวัน) is selected as absent, their classes ARE included!
   const tue307Classes = getTeacherClasses(307, "2026-11-03");
   assert.equal(tue307Classes.length, 2);
-  assert.equal(tue307Classes[0].code, "ว31102");
-  assert.equal(tue307Classes[1].code, "ว21102");
+  assert.equal(tue307Classes[0].code, "ว21102");
+  assert.equal(tue307Classes[1].code, "ว23102");
 });
 
 test("Dynamic data reorganization (editing schedules, renaming course codes, or adding student teachers) automatically recalculates overlapping periods and substitute assignments", async () => {
@@ -979,24 +988,25 @@ test("Dynamic data reorganization (editing schedules, renaming course codes, or 
 
   try {
     // Case A: Both mentor (305) and student teacher (307) are absent on Tuesday (2026-11-03)
-    // Period 2 (ว31102 4/1) is taught by ST 307, who is ALSO absent -> must appear ONCE in combined classes (under 307), and NOT in covered list!
-    // Period 1 (ว31102 4/2) is taught by ST 308, who is PRESENT -> must be in covered list and NOT in combined classes!
+    // Period 5 (ว23102 3/1) is taught by ST 307, who is ALSO absent -> must appear ONCE in combined classes (under 307), and NOT in covered list!
+    // Period 2 (ว22102 2/2) & Period 3 (ว23102 3/2) are taught by ST 308, who is PRESENT -> must be in covered list!
     const combined305And307 = getCombinedTeacherClasses([305, 307], "2026-11-03");
-    const p2Slots = combined305And307.filter((s) => s.p === 1 && s.code === "ว31102");
-    assert.equal(p2Slots.length, 1, "Period 2 ว31102 4/1 should appear once for absent ST 307");
-    assert.equal(p2Slots[0].absentTeacherId, 307);
+    const p5Slots = combined305And307.filter((s) => s.p === 4 && s.code === "ว23102");
+    assert.equal(p5Slots.length, 1, "Period 5 ว23102 3/1 should appear once for absent ST 307");
+    assert.equal(p5Slots[0].absentTeacherId, 307);
 
     const covered305And307 = getStudentTeacherCoveredClasses([305, 307], "2026-11-03");
-    assert.equal(covered305And307.length, 1, "Only Period 1 (ST 308 present) should be listed as covered");
+    assert.equal(covered305And307.length, 2, "P2 & P3 (ST 308 present) should be listed as covered");
     assert.equal(covered305And307[0].studentTeacherId, 308);
+    assert.equal(covered305And307[1].studentTeacherId, 308);
 
-    // Case B: Reorganize data dynamically -> suppose ST 307's course ว31102 4/1 is changed to ว39999 4/1
-    // Now Teacher 305's Tuesday Period 2 (ว31102 4/1) no longer matches any student teacher, so it MUST automatically appear on 305's substitute table!
+    // Case B: Reorganize data dynamically -> suppose ST 307's course ว23102 3/1 is changed to ว39999 3/1
+    // Now Teacher 305's Tuesday Period 5 (ว23102 3/1) no longer matches any student teacher, so it MUST automatically appear on 305's substitute table!
     const modifiedTeachers = INITIAL_TEACHERS.map((t) => {
       if (t.id === 307) {
         return {
           ...t,
-          s: t.s.replace(/ว31102 4\/1/g, "ว39999 4/1"),
+          s: t.s.replace(/ว23102 3\/1/g, "ว39999 3/1"),
         };
       }
       return t;
@@ -1006,27 +1016,26 @@ test("Dynamic data reorganization (editing schedules, renaming course codes, or 
     const tue305AfterEdit = getTeacherClasses(305, "2026-11-03");
     assert.equal(
       tue305AfterEdit.length,
-      2,
-      "After ST 307 no longer teaches ว31102 4/1, 305's P2 (ว31102 4/1) automatically returns to needing a substitute"
+      1,
+      "After ST 307 no longer teaches ว23102 3/1, 305's P5 (ว23102 3/1) automatically returns to needing a substitute"
     );
     assert.deepEqual(
       tue305AfterEdit.map((c) => `${c.p + 1}:${c.code}:${c.cls}`),
-      ["2:ว31102:4/1", "5:ว33246:6/1"]
+      ["5:ว23102:3/1"]
     );
 
-    // Case C: Bulk rename ว31102 -> ว31199 across all teachers -> both 305 and ST 307/308 are updated together, so P1 & P2 are automatically exempted again!
+    // Case C: Bulk rename ว23102 -> ว23199 across all teachers -> both 305 and ST 307/308 are updated together, so P3 & P5 are automatically exempted again!
     const { updatedTeachers } = renameCourseCodesInTeachers(INITIAL_TEACHERS, {
-      "ว31102": "ว31199",
+      "ว23102": "ว23199",
     });
     setRuntimeTeachers(updatedTeachers);
 
     const tue305AfterBulkRename = getTeacherClasses(305, "2026-11-03");
     assert.equal(
       tue305AfterBulkRename.length,
-      1,
-      "After bulk renaming ว31102 -> ว31199, ST 307 & 308 still match 305's new code automatically"
+      0,
+      "After bulk renaming ว23102 -> ว23199, ST 307 & 308 still match 305's new code automatically"
     );
-    assert.equal(tue305AfterBulkRename[0].code, "ว33246");
   } finally {
     // Restore original runtime teachers
     setRuntimeTeachers(INITIAL_TEACHERS);
@@ -1054,10 +1063,10 @@ test("Two-way linking: summarizeTeacherGrid, formatLinkedCourseSummaryLine, sync
       t307.id,
       t307.coursesSummary
     );
-    assert.equal(summary307.totalHours, 13);
+    assert.equal(summary307.totalHours, 15);
     assert.deepEqual(summary307.coursesSummary, [
-      "1) ว21102 (วิทยาศาสตร์) ม.1/1 [3], ม.1/2 [3]",
-      "2) ว31102 (วิทย์ชีวภาพ) ม.4/1 [2]",
+      "1) ว21102 (วิทยาศาสตร์) ม.1/1 [3], ม.1/2 [4]",
+      "2) ว23102 (วิทยาศาสตร์) ม.3/1 [3]",
     ]);
 
     // 2. formatLinkedCourseSummaryLine automatically enriches lines missing subject names AND reflects custom subjectMappings
@@ -1079,7 +1088,7 @@ test("Two-way linking: summarizeTeacherGrid, formatLinkedCourseSummaryLine, sync
     assert.equal(changedCount, 1);
     assert.equal(
       updatedTeachers[0].coursesSummary[0],
-      "1) ว21102 (วิทยาศาสตร์พื้นฐาน 2) ม.1/1 [3], ม.1/2 [3]"
+      "1) ว21102 (วิทยาศาสตร์พื้นฐาน 2) ม.1/1 [3], ม.1/2 [4]"
     );
 
     // 3. reconcileCombinedSubstitutes preserves valid manual assignments and automatically reassigns when a timetable edit causes a conflict
@@ -1276,6 +1285,54 @@ test("Five school-administration enhancements: partial-day leave (skip), cumulat
     setRuntimeCumulativeSubCounts({});
     setRuntimeTeachers(INITIAL_TEACHERS);
   }
+});
+
+test("New-day blank workspace detection, blank cloud encoding, and type-to-search teacher filtering work accurately", async () => {
+  const { isWorkspaceForCurrentDay, filterTeachersByQuery } = await import("./scheduler");
+  const { encodeAssignments, decodeAssignments } = await import("./databaseStore");
+
+  // 1. New-day detection
+  assert.equal(isWorkspaceForCurrentDay("2026-11-02", "2026-11-02"), true);
+  assert.equal(isWorkspaceForCurrentDay("2026-11-01", "2026-11-02"), false);
+  assert.equal(isWorkspaceForCurrentDay("2026-11-03", "2026-11-02"), false);
+  assert.equal(isWorkspaceForCurrentDay("", "2026-11-02"), false);
+  assert.equal(isWorkspaceForCurrentDay(undefined, "2026-11-02"), false);
+
+  // 2. Blank workspace round-trip encoding (_t:EMPTY <-> [])
+  const encodedBlank = encodeAssignments({}, [], "tab_123", {});
+  const decodedBlank = decodeAssignments(encodedBlank);
+  assert.deepEqual(decodedBlank.absentTeacherIds, []);
+  assert.equal(decodedBlank.clientWriteId, "tab_123");
+  assert.deepEqual(decodedBlank.assignments, {});
+
+  // 3. Type-to-search teacher filter (by surname, first name, numeric ID, department, student teacher, multi-token)
+  const bySurname = filterTeachersByQuery(TEACHERS, "สมศรี");
+  assert.deepEqual(
+    bySurname.map((t) => t.id),
+    [801, 802]
+  );
+
+  const byId = filterTeachersByQuery(TEACHERS, "603");
+  assert.deepEqual(
+    byId.map((t) => t.id),
+    [603]
+  );
+
+  const byDept = filterTeachersByQuery(TEACHERS, "ภาษาไทย");
+  assert.deepEqual(
+    byDept.map((t) => t.id),
+    [102, 103]
+  );
+
+  const byMultiToken = filterTeachersByQuery(TEACHERS, "นศ.ฝึกสอน วิทย์");
+  assert.ok(byMultiToken.some((t) => t.id === 307));
+  assert.ok(byMultiToken.some((t) => t.id === 308));
+
+  // Removed teachers 302 and 401 never appear in search results
+  assert.equal(filterTeachersByQuery(TEACHERS, "รณสิทธิ์").length, 0);
+  assert.equal(filterTeachersByQuery(TEACHERS, "มยุรา").length, 0);
+  assert.equal(filterTeachersByQuery(TEACHERS, "302").length, 0);
+  assert.equal(filterTeachersByQuery(TEACHERS, "401").length, 0);
 });
 
 

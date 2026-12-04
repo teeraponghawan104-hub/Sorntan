@@ -20,6 +20,7 @@ import {
   getInitialWeekdayDate,
   getSubjectNameFromCourse,
   isTeacherExemptFromNeedingSubstitute,
+  isWorkspaceForCurrentDay,
   mergeSubstituteWorkspaceWithRecord,
   reconcileCombinedSubstitutes,
   renameCourseCodesInTeachers,
@@ -37,6 +38,7 @@ import {
   SavedSubstituteRecord,
   clearAllSubstituteRecordsFromDatabase,
   decodeAssignments,
+  ensureLatestTimetablesMigratedInCloud,
   loadLocalAcademicSettings,
   loadLocalPlannerState,
   loadLocalSubjectMappings,
@@ -92,23 +94,44 @@ export default function App() {
   );
   const hasUserModifiedPlannerRef = useRef<boolean>(false);
 
-  // โหลดค่าเริ่มต้นของหน้าจัดครูสอนแทนจากที่บันทึกไว้ล่าสุด (หรือค่าเริ่มต้นครู 102)
+  // หากเป็นวันใหม่ ให้แสดงหน้าว่าง (ไม่ค้างรายชื่อครูที่เคยจัดไว้ของวันก่อนหน้า)
+  // จะกู้คืนรายชื่อที่กำลังจัดค้างไว้เฉพาะกรณีที่เป็นวันเดียวกันกับวันนี้เท่านั้น
   const initialDate = getInitialWeekdayDate();
   const initialSavedPlanner = loadLocalPlannerState();
-  const rawInitialTeacherIds =
-    initialSavedPlanner && initialSavedPlanner.absentTeacherIds.length > 0
-      ? initialSavedPlanner.absentTeacherIds.filter((id) => !isTeacherExemptFromNeedingSubstitute(id))
-      : ["102"];
-  const initialTeacherIds = rawInitialTeacherIds.length > 0 ? rawInitialTeacherIds : ["102"];
-  const initialSelectedDate = initialSavedPlanner?.selectedDate || initialDate;
-  const initialReason = initialSavedPlanner?.reason || "ไปราชการ";
+  const isSavedDraftForToday = Boolean(
+    initialSavedPlanner &&
+      isWorkspaceForCurrentDay(initialSavedPlanner.selectedDate, initialDate)
+  );
+  const validTeacherIdSet = new Set(teachers.map((t) => String(t.id)));
+  const initialTeacherIds =
+    isSavedDraftForToday && initialSavedPlanner
+      ? initialSavedPlanner.absentTeacherIds.filter(
+          (id) =>
+            !isTeacherExemptFromNeedingSubstitute(id) &&
+            validTeacherIdSet.has(String(id))
+        )
+      : [];
+  const initialSelectedDate =
+    isSavedDraftForToday && initialSavedPlanner?.selectedDate
+      ? initialSavedPlanner.selectedDate
+      : initialDate;
+  const initialReason =
+    isSavedDraftForToday && initialSavedPlanner?.reason
+      ? initialSavedPlanner.reason
+      : "ไปราชการ";
   const initialTeacherReasons: Record<string, string> =
+    isSavedDraftForToday &&
     initialSavedPlanner?.teacherReasons &&
     Object.keys(initialSavedPlanner.teacherReasons).length > 0
       ? initialSavedPlanner.teacherReasons
       : Object.fromEntries(initialTeacherIds.map((id) => [String(id), initialReason]));
-  const initialStudentTeacherName = initialSavedPlanner?.studentTeacherName || "";
-  const initialIncludeSupervision = Boolean(initialSavedPlanner?.includeSupervision);
+  const initialStudentTeacherName =
+    isSavedDraftForToday && initialSavedPlanner?.studentTeacherName
+      ? initialSavedPlanner.studentTeacherName
+      : "";
+  const initialIncludeSupervision = isSavedDraftForToday
+    ? Boolean(initialSavedPlanner?.includeSupervision)
+    : false;
 
   const [absentTeacherIds, setAbsentTeacherIds] = useState<string[]>(initialTeacherIds);
   const [selectedDate, setSelectedDate] = useState<string>(initialSelectedDate);
@@ -123,7 +146,11 @@ export default function App() {
     initialIncludeSupervision
   );
   const [assignments, setAssignments] = useState<Record<string, string>>(() => {
+    if (initialTeacherIds.length === 0) {
+      return {};
+    }
     if (
+      isSavedDraftForToday &&
       initialSavedPlanner &&
       initialSavedPlanner.assignments &&
       Object.keys(initialSavedPlanner.assignments).length > 0
@@ -178,67 +205,85 @@ export default function App() {
       where("ownerId", "==", SHARED_OWNER_ID)
     );
 
+    let cancelled = false;
     let seededOnce = false;
     let lastTeachersSig = "";
     let lastRecordsSig = "";
     let lastWorkspaceSig = "";
     let lastMappingsSig = "";
     let lastAcademicSig = "";
+    let unsubTeachers: (() => void) | null = null;
 
-    const unsubTeachers = onSnapshot(
-      teachersQuery,
-      (snapshot) => {
-        // ป้องกันการเขียนทับข้อมูลบน Cloud เมื่อแคชในเครื่องยังว่างเปล่าขณะกำลังเชื่อมต่อเซิร์ฟเวอร์
-        if (snapshot.empty && !snapshot.metadata.fromCache && !seededOnce) {
-          seededOnce = true;
-          syncAllTeachersToCloud(loadLocalTeachers()).catch((err) => {
-            console.error("Failed to seed initial teachers to Firestore:", err);
-          });
-          return;
-        }
-        if (!snapshot.empty) {
-          const cloudTeachers: TeacherRecord[] = [];
-          snapshot.forEach((docSnap) => {
-            const d = docSnap.data();
-            cloudTeachers.push({
-              id: Number(d.id),
-              n: String(d.n || ""),
-              g: String(d.g || ""),
-              pdfGroup: String(d.pdfGroup || d.g || ""),
-              r: String(d.r || "-"),
-              totalHours: Number(d.totalHours || 0),
-              coursesSummary: Array.isArray(d.coursesSummary)
-                ? d.coursesSummary.map(String)
-                : [],
-              otherSummary: String(d.otherSummary || ""),
-              s: String(d.s || ""),
-              isStudentTeacher: Boolean(d.isStudentTeacher),
+    const subscribeTeachers = () => {
+      if (cancelled) return;
+      unsubTeachers = onSnapshot(
+        teachersQuery,
+        (snapshot) => {
+          // ป้องกันการเขียนทับข้อมูลบน Cloud เมื่อแคชในเครื่องยังว่างเปล่าขณะกำลังเชื่อมต่อเซิร์ฟเวอร์
+          if (snapshot.empty && !snapshot.metadata.fromCache && !seededOnce) {
+            seededOnce = true;
+            syncAllTeachersToCloud(loadLocalTeachers()).catch((err) => {
+              console.error("Failed to seed initial teachers to Firestore:", err);
             });
-          });
-
-          cloudTeachers.sort((a, b) => a.id - b.id);
-          const nextSig = JSON.stringify(cloudTeachers);
-          if (nextSig !== lastTeachersSig) {
-            lastTeachersSig = nextSig;
-            const updated = saveLocalTeachers(cloudTeachers);
-            setTeachers(updated);
-            // ซิงก์ตารางจัดสอนแทนให้ตรงกับตารางสอนล่าสุดทันทีเมื่อมีการอัปเดตตารางสอน
-            const cur = plannerStateRef.current;
-            setAssignments((prev) =>
-              reconcileCombinedSubstitutes(
-                cur.absentTeacherIds,
-                cur.selectedDate,
-                prev,
-                cur.includeSupervision
-              )
-            );
+            return;
           }
+          if (!snapshot.empty) {
+            const cloudTeachers: TeacherRecord[] = [];
+            snapshot.forEach((docSnap) => {
+              const d = docSnap.data();
+              const teacherId = Number(d.id);
+              if (isTeacherExemptFromNeedingSubstitute(teacherId)) return;
+              cloudTeachers.push({
+                id: teacherId,
+                n: String(d.n || ""),
+                g: String(d.g || ""),
+                pdfGroup: String(d.pdfGroup || d.g || ""),
+                r: String(d.r || "-"),
+                totalHours: Number(d.totalHours || 0),
+                coursesSummary: Array.isArray(d.coursesSummary)
+                  ? d.coursesSummary.map(String)
+                  : [],
+                otherSummary: String(d.otherSummary || ""),
+                s: String(d.s || ""),
+                isStudentTeacher: Boolean(d.isStudentTeacher),
+              });
+            });
+
+            cloudTeachers.sort((a, b) => a.id - b.id);
+            const nextSig = JSON.stringify(cloudTeachers);
+            if (nextSig !== lastTeachersSig) {
+              lastTeachersSig = nextSig;
+              const updated = saveLocalTeachers(cloudTeachers);
+              setTeachers(updated);
+              // ซิงก์ตารางจัดสอนแทนให้ตรงกับตารางสอนล่าสุดทันทีเมื่อมีการอัปเดตตารางสอน
+              const cur = plannerStateRef.current;
+              if (cur.absentTeacherIds.length > 0) {
+                setAssignments((prev) =>
+                  reconcileCombinedSubstitutes(
+                    cur.absentTeacherIds,
+                    cur.selectedDate,
+                    prev,
+                    cur.includeSupervision
+                  )
+                );
+              }
+            }
+          }
+        },
+        (error) => {
+          handleFirestoreError(error, OperationType.LIST, "teachers");
         }
-      },
-      (error) => {
-        handleFirestoreError(error, OperationType.LIST, "teachers");
-      }
-    );
+      );
+    };
+
+    // อัปเดตตารางสอนชุดใหม่ (29 ท่าน นำ 302 และ 401 ออก) ขึ้น Firestore เพียงครั้งเดียวก่อน subscribe
+    ensureLatestTimetablesMigratedInCloud()
+      .catch((err) => {
+        console.error("Timetable migration check failed:", err);
+      })
+      .finally(() => {
+        subscribeTeachers();
+      });
 
     const recordsQuery = query(
       collection(db, "substitute_records"),
@@ -265,15 +310,35 @@ export default function App() {
             if (wsSig !== lastWorkspaceSig) {
               lastWorkspaceSig = wsSig;
               const isFromThisTab = decoded.clientWriteId === clientWriteIdRef.current;
-              const hasLocalSaved = Boolean(loadLocalPlannerState());
-              if (!isFromThisTab && (!hasUserModifiedPlannerRef.current || !hasLocalSaved)) {
-                const cloudIds = (
-                  decoded.absentTeacherIds && decoded.absentTeacherIds.length > 0
-                    ? decoded.absentTeacherIds
-                    : [String(d.absentTeacherId || "102")]
-                ).filter((id) => !isTeacherExemptFromNeedingSubstitute(id));
-                const nextIds = cloudIds.length > 0 ? cloudIds : ["102"];
-                const nextDate = String(d.selectedDate || initialDate);
+              const cloudDate = String(d.selectedDate || "");
+              const isCloudForToday = isWorkspaceForCurrentDay(cloudDate, initialDate);
+              const localDraft = loadLocalPlannerState();
+              const hasLocalTodayDraft = Boolean(
+                localDraft && isWorkspaceForCurrentDay(localDraft.selectedDate, initialDate)
+              );
+
+              // หากเป็นวันใหม่ (cloudDate ไม่ใช่วันนี้) ให้คงหน้าว่างไว้ ไม่ต้องโหลดข้อมูลวันเก่ามาแสดง
+              if (
+                isCloudForToday &&
+                !isFromThisTab &&
+                (!hasUserModifiedPlannerRef.current || !hasLocalTodayDraft)
+              ) {
+                let nextIds: string[];
+                if (decoded.absentTeacherIds !== undefined) {
+                  nextIds = decoded.absentTeacherIds.filter(
+                    (id) => !isTeacherExemptFromNeedingSubstitute(id)
+                  );
+                } else if (
+                  d.absentTeacherName &&
+                  String(d.absentTeacherName) !== "-" &&
+                  !isTeacherExemptFromNeedingSubstitute(d.absentTeacherId)
+                ) {
+                  nextIds = [String(d.absentTeacherId)];
+                } else {
+                  nextIds = [];
+                }
+
+                const nextDate = cloudDate || initialDate;
                 const nextReason = String(d.reason || "ไปราชการ");
                 const nextReasons =
                   decoded.teacherReasons && Object.keys(decoded.teacherReasons).length > 0
@@ -281,12 +346,15 @@ export default function App() {
                     : Object.fromEntries(nextIds.map((id) => [String(id), nextReason]));
                 const nextStudentName = String(d.studentTeacherName || "");
                 const nextIncSup = Boolean(d.includeSupervision);
-                const nextAssign = reconcileCombinedSubstitutes(
-                  nextIds,
-                  nextDate,
-                  decoded.assignments || {},
-                  nextIncSup
-                );
+                const nextAssign =
+                  nextIds.length > 0
+                    ? reconcileCombinedSubstitutes(
+                        nextIds,
+                        nextDate,
+                        decoded.assignments || {},
+                        nextIncSup
+                      )
+                    : {};
 
                 setAbsentTeacherIds(nextIds);
                 setSelectedDate(nextDate);
@@ -387,7 +455,8 @@ export default function App() {
     );
 
     return () => {
-      unsubTeachers();
+      cancelled = true;
+      if (unsubTeachers) unsubTeachers();
       unsubRecords();
       unsubMappings();
     };
@@ -467,7 +536,18 @@ export default function App() {
   const handlePrimaryTeacherChange = (newId: string) => {
     if (!newId) {
       setAbsentTeacherIds([]);
+      setReason("ไปราชการ");
+      setTeacherReasons({});
       setAssignments({});
+      saveLocalDraft({
+        absentTeacherIds: [],
+        selectedDate,
+        reason: "ไปราชการ",
+        teacherReasons: {},
+        studentTeacherName,
+        includeSupervision,
+        assignments: {},
+      });
       return;
     }
     if (isTeacherExemptFromNeedingSubstitute(newId)) return;
@@ -562,11 +642,30 @@ export default function App() {
     }, 3500);
   };
 
-  // ลบครูออกจากตารางเดียวกัน
+  // ลบครูออกจากตารางเดียวกัน (รองรับการลบจนเป็นหน้าว่างได้)
   const handleRemoveAbsentTeacher = (teacherIdToRemove: string) => {
-    if (absentTeacherIds.length <= 1) return;
     const oldCombinedRecordId = `rec_${absentTeacherIds.join("-")}_${selectedDate.replace(/[^0-9]/g, "")}`;
     const nextIds = absentTeacherIds.filter((id) => id !== teacherIdToRemove);
+    const nextReasons: Record<string, string> = { ...teacherReasons };
+    delete nextReasons[teacherIdToRemove];
+
+    if (nextIds.length === 0) {
+      setAbsentTeacherIds([]);
+      setReason("ไปราชการ");
+      setTeacherReasons({});
+      setAssignments({});
+      saveLocalDraft({
+        absentTeacherIds: [],
+        selectedDate,
+        reason: "ไปราชการ",
+        teacherReasons: {},
+        studentTeacherName,
+        includeSupervision,
+        assignments: {},
+      });
+      return;
+    }
+
     const nextAssignments = reconcileCombinedSubstitutes(
       nextIds,
       selectedDate,
@@ -574,12 +673,13 @@ export default function App() {
       includeSupervision
     );
     setAbsentTeacherIds(nextIds);
+    setTeacherReasons(nextReasons);
     setAssignments(nextAssignments);
     saveLocalDraft({
       absentTeacherIds: nextIds,
       selectedDate,
       reason,
-      teacherReasons,
+      teacherReasons: nextReasons,
       studentTeacherName,
       includeSupervision,
       assignments: nextAssignments,
@@ -590,7 +690,7 @@ export default function App() {
         nextIds,
         selectedDate,
         reason,
-        teacherReasons,
+        nextReasons,
         studentTeacherName,
         includeSupervision,
         nextAssignments,
@@ -599,13 +699,48 @@ export default function App() {
     }
   };
 
-  // เปลี่ยนวันที่สอนแทน
+  // ล้างรายชื่อครูที่เลือกทั้งหมดกลับเป็นหน้าว่าง
+  const handleClearAbsentTeachers = () => {
+    setAbsentTeacherIds([]);
+    setReason("ไปราชการ");
+    setTeacherReasons({});
+    setStudentTeacherName("");
+    setAssignments({});
+    saveLocalDraft({
+      absentTeacherIds: [],
+      selectedDate,
+      reason: "ไปราชการ",
+      teacherReasons: {},
+      studentTeacherName: "",
+      includeSupervision,
+      assignments: {},
+    });
+  };
+
+  // เปลี่ยนวันที่สอนแทน: เมื่อเปลี่ยนเป็นวันใหม่ ให้แสดงหน้าว่าง (ไม่ค้างรายชื่อครูที่เคยจัดจากวันเดิม)
   const handleDateChange = (newDate: string) => {
-    const nextAssignments = autoAssignCombinedSubstitutes(
-      absentTeacherIds,
-      newDate,
-      includeSupervision
-    );
+    if (newDate !== selectedDate) {
+      setSelectedDate(newDate);
+      setAbsentTeacherIds([]);
+      setReason("ไปราชการ");
+      setTeacherReasons({});
+      setStudentTeacherName("");
+      setAssignments({});
+      saveLocalDraft({
+        absentTeacherIds: [],
+        selectedDate: newDate,
+        reason: "ไปราชการ",
+        teacherReasons: {},
+        studentTeacherName: "",
+        includeSupervision,
+        assignments: {},
+      });
+      return;
+    }
+    const nextAssignments =
+      absentTeacherIds.length > 0
+        ? autoAssignCombinedSubstitutes(absentTeacherIds, newDate, includeSupervision)
+        : {};
     setSelectedDate(newDate);
     setAssignments(nextAssignments);
     saveLocalDraft({
@@ -873,8 +1008,8 @@ export default function App() {
   };
 
   const handleSelectTeacherFromDirectory = (teacherId: number) => {
-    const effectiveTeacherId = teacherId === 302 ? 305 : teacherId;
-    const idStr = String(effectiveTeacherId);
+    if (isTeacherExemptFromNeedingSubstitute(teacherId)) return;
+    const idStr = String(teacherId);
     const nextIds = [idStr];
     const nextReasons: Record<string, string> = {
       ...teacherReasons,
@@ -956,19 +1091,16 @@ export default function App() {
   const handleDeleteTeacher = async (teacherId: number) => {
     const updated = await removeTeacherFromDatabase(teacherId, teachers);
     setTeachers(updated);
-    const remainingIds = absentTeacherIds.filter((id) => id !== String(teacherId));
-    const nextIds =
-      remainingIds.length > 0
-        ? remainingIds
-        : updated[0]
-        ? [String(updated[0].id)]
-        : [];
-    const nextAssignments = reconcileCombinedSubstitutes(
-      nextIds,
-      selectedDate,
-      assignments,
-      includeSupervision
-    );
+    const nextIds = absentTeacherIds.filter((id) => id !== String(teacherId));
+    const nextAssignments =
+      nextIds.length > 0
+        ? reconcileCombinedSubstitutes(
+            nextIds,
+            selectedDate,
+            assignments,
+            includeSupervision
+          )
+        : {};
     setAbsentTeacherIds(nextIds);
     setAssignments(nextAssignments);
     saveLocalDraft({
@@ -982,7 +1114,7 @@ export default function App() {
     });
   };
 
-  // CRUD: กู้คืนข้อมูลเริ่มต้นจาก PDF ทั้ง 31 ท่าน
+  // CRUD: กู้คืนข้อมูลเริ่มต้นจาก PDF ทั้ง 29 ท่าน (ครู 25 + นศ.ฝึกสอน 4)
   const handleResetDefaultTeachers = async () => {
     const updated = await syncAllTeachersToCloud(INITIAL_TEACHERS);
     setTeachers(updated);
@@ -1305,6 +1437,7 @@ export default function App() {
             onChangePrimaryTeacherId={handlePrimaryTeacherChange}
             onAddAbsentTeacher={handleAddAbsentTeacher}
             onRemoveAbsentTeacher={handleRemoveAbsentTeacher}
+            onClearAbsentTeachers={handleClearAbsentTeachers}
             selectedDate={selectedDate}
             onChangeDate={handleDateChange}
             reason={reason}

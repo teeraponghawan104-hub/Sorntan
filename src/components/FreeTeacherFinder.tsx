@@ -36,7 +36,7 @@ export const FreeTeacherFinder: React.FC<FreeTeacherFinderProps> = ({
   const studentCount = teachers.filter((t) => Boolean(t.isStudentTeacher)).length;
 
   const teachersInScope = teachers.filter((t) => {
-    if (t.id === 302) return false;
+    if (t.id === 302 || t.id === 401) return false;
     if (filterGrade !== "ทั้งหมด" && !doesTeacherTeachGrade(t, filterGrade)) {
       return false;
     }
